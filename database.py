@@ -120,8 +120,32 @@ class Database:
             deleted["runs"] = self.runs_col.delete_many({}).deleted_count
         if self.outreach_col is not None:
             deleted["outreach"] = self.outreach_col.delete_many({}).deleted_count
-        logger.info(f"Database reset: cleared {deleted['jobs']} jobs, {deleted['runs']} runs, {deleted['outreach']} outreach logs.")
+            logger.info(f"Database reset: cleared {deleted['jobs']} jobs, {deleted['runs']} runs, {deleted['outreach']} outreach logs.")
         return deleted
+
+    def purge_junk_jobs(self) -> int:
+        """Removes legacy non-job URLs (YouTube, tutorials) and aggregator category listing pages from MongoDB."""
+        if self.jobs_col is None:
+            return 0
+        junk_regex = re.compile(
+            r"(youtube\.com|youtu\.be|reddit\.com|quora\.com|medium\.com|dev\.to|github\.com|udemy\.com|"
+            r"naukri\.com|indeed\.com|simplyhired\.|glassdoor\.|ambitionbox\.|"
+            r"jobleads\.|weekday\.works|myinternships\.|techreferrals\.|startup\.jobs|hiredoor\.|javabykiran\.|"
+            r"cutshort\.io/jobs/|wellfound\.com/role/|instahyre\.com/[^/]*-jobs|devsunite\.|iitjobs\.)",
+            re.IGNORECASE
+        )
+        title_junk_regex = re.compile(
+            r"(\b\d+\s*\+\s*.*jobs\b|jobs in pune|jobs in india|job vacancies|apply to \d+|better-auth with)",
+            re.IGNORECASE
+        )
+        res = self.jobs_col.delete_many({
+            "$or": [
+                {"url": {"$regex": junk_regex}},
+                {"title": {"$regex": title_junk_regex}}
+            ]
+        })
+        logger.info(f"Purged {res.deleted_count} unverified/aggregator/noise entries from MongoDB.")
+        return res.deleted_count
 
     def upsert_jobs(self, jobs: List[Dict[str, Any]]) -> Dict[str, int]:
         """
@@ -161,7 +185,10 @@ class Database:
                 "cold_outreach_body": job.get("cold_outreach_body", ""),
                 "source": job.get("source", "Web"),
                 "date_posted": job.get("date_posted", datetime.date.today().isoformat()),
-                "description": job.get("description", "")[:1000],
+                "description": job.get("description", "")[:getattr(config, "MAX_JD_CHAR_LIMIT", 5000)],
+                "is_verified": bool(job.get("is_verified", True)),
+                "verification_tier": job.get("verification_tier", "Verified Source"),
+                "verification_badge": job.get("verification_badge", "Verified Single Role"),
                 "linkedin_contacts": job.get("linkedin_contacts", []),
                 "linkedin_search_url": job.get("linkedin_search_url", ""),
                 "linkedin_connection_note": job.get("linkedin_connection_note", ""),

@@ -424,6 +424,11 @@ function renderJobCard(job, index = 0) {
                             <span class="text-xs text-zinc-300 bg-zinc-900 px-2.5 py-0.5 rounded border border-zinc-800">
                                 ${escapeHtml(job.source || 'ATS Portal')}
                             </span>
+                            ${job.is_verified !== false ? `
+                            <span class="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-300 bg-emerald-950/50 border border-emerald-800/70 px-2 py-0.5 rounded" title="${escapeHtml(job.verification_badge || 'Verified Single Role • 0 Fraud Flags')}">
+                                <i class="fa-solid fa-shield-halved text-[10px] text-emerald-400"></i>
+                                <span>${escapeHtml(job.verification_tier || 'Verified Direct')}</span>
+                            </span>` : ''}
                             <span class="text-xs text-zinc-600">•</span>
                             <span class="text-xs text-zinc-400 font-mono-code">${escapeHtml(dateStr)}</span>
                         </div>
@@ -962,6 +967,10 @@ function openJobDetailsModal(jobId) {
     document.getElementById('detailsCompany').innerText = job.company || 'Company';
     document.getElementById('detailsLocation').innerHTML = `<i class="fa-solid fa-location-dot text-zinc-400 text-[10px]"></i> ${escapeHtml(job.location || 'Remote')}`;
     document.getElementById('detailsSourceBadge').innerText = job.source || 'ATS Portal';
+    const verifyBadge = document.getElementById('detailsVerifyBadge');
+    if (verifyBadge) {
+        verifyBadge.innerHTML = `<i class="fa-solid fa-shield-halved text-[10px]"></i> <span>${escapeHtml(job.verification_badge || job.verification_tier || 'Verified Direct Role')}</span>`;
+    }
     document.getElementById('detailsDatePosted').innerText = job.date_posted ? `Posted ${job.date_posted}` : 'Recently posted';
     
     // Match score pill

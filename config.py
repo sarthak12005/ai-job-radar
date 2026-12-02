@@ -32,8 +32,35 @@ FIRECRAWL_API_URL = os.getenv("FIRECRAWL_API_URL", "https://api.firecrawl.dev")
 MIN_MATCH_SCORE = int(os.getenv("MIN_MATCH_SCORE", "70"))
 
 # Freshness & Text Extraction Thresholds
-MAX_JOB_AGE_DAYS = int(os.getenv("MAX_JOB_AGE_DAYS", "14"))
+MAX_JOB_AGE_DAYS = int(os.getenv("MAX_JOB_AGE_DAYS", "21"))
+MAX_ATS_JOB_AGE_DAYS = int(os.getenv("MAX_ATS_JOB_AGE_DAYS", "45"))
 MAX_JD_CHAR_LIMIT = int(os.getenv("MAX_JD_CHAR_LIMIT", "5000"))
+
+# Anti-Noise & Anti-Fraud Filtering Rules
+NON_JOB_DOMAINS = [
+    "youtube.com", "youtu.be", "medium.com", "dev.to", "hashnode.dev",
+    "reddit.com", "quora.com", "stackoverflow.com", "github.com",
+    "udemy.com", "coursera.org", "geeksforgeeks.org", "tutorialspoint.com",
+    "w3schools.com", "instagram.com", "facebook.com", "twitter.com", "x.com",
+    "tiktok.com", "javabykiran.com", "qspiders.com", "jspiders.com"
+]
+
+AGGREGATOR_LISTING_DOMAINS = [
+    "naukri.com", "indeed.com", "in.indeed.com", "simplyhired.co.in", "simplyhired.com",
+    "glassdoor.co.in", "glassdoor.com", "ambitionbox.com", "jobleads.com",
+    "myinternships.in", "techreferrals.in", "startup.jobs", "weekday.works",
+    "hiredoor.in", "shine.com", "timesjobs.com", "foundit.in", "monsterindia.com",
+    "freshersworld.com", "internshala.com", "jooble.org", "adzuna.in", "trovit.co.in",
+    "hirist.tech", "hirist.com", "iitjobs.com", "devsunite.com"
+]
+
+FRAUD_OR_SPAM_PHRASES = [
+    "registration fee", "security deposit", "refundable deposit", "training fee",
+    "pay to apply", "pay for laptop", "processing fee", "pay after placement",
+    "100% placement guarantee", "work from home earn daily", "no skills needed",
+    "telegram me @", "whatsapp only for job", "daily payout typing", "form filling job",
+    "ad posting job", "data entry earn"
+]
 
 # AI & LLM Pitch Generation (Gemini API)
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")

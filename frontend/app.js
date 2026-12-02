@@ -223,6 +223,10 @@ async function fetchStats() {
             document.getElementById('tabCountContacted').innerText = data.contacted_jobs || 0;
             document.getElementById('tabCountInterviewing').innerText = data.interviewing_jobs || 0;
             document.getElementById('tabCountSaved').innerText = data.saved_jobs || 0;
+            const elNotApplied = document.getElementById('tabCountNotApplied');
+            if (elNotApplied) elNotApplied.innerText = data.not_applied_jobs || 0;
+            const elFlagged = document.getElementById('tabCountFlagged');
+            if (elFlagged) elFlagged.innerText = data.flagged_jobs || 0;
         }
     } catch(err) {
         console.warn("Stats fetch warning:", err);
@@ -468,6 +472,8 @@ function renderJobCard(job, index = 0) {
                         <option value="contacted" ${job.status === 'contacted' ? 'selected' : ''}>Status: Contacted</option>
                         <option value="interviewing" ${job.status === 'interviewing' ? 'selected' : ''}>Status: Interviewing</option>
                         <option value="saved" ${job.status === 'saved' ? 'selected' : ''}>Status: Saved</option>
+                        <option value="not_applied" ${job.status === 'not_applied' ? 'selected' : ''}>Status: Not Applied</option>
+                        <option value="fake_or_not_found" ${job.status === 'fake_or_not_found' ? 'selected' : ''}>Status: Fake / Job Not Found</option>
                         <option value="rejected" ${job.status === 'rejected' ? 'selected' : ''}>Status: Rejected</option>
                     </select>
 
@@ -588,6 +594,17 @@ function nextPage() {
 }
 
 // Status Updates
+const STATUS_LABELS = {
+    new: 'New',
+    applied: 'Applied',
+    contacted: 'Contacted',
+    interviewing: 'Interviewing',
+    saved: 'Saved',
+    not_applied: 'Not Applied',
+    fake_or_not_found: 'Fake / Job Not Found',
+    rejected: 'Rejected'
+};
+
 async function updateJobStatus(jobId, newStatus) {
     const job = state.allJobsMap.get(jobId);
     const oldStatus = job ? job.status : 'new';
@@ -601,7 +618,11 @@ async function updateJobStatus(jobId, newStatus) {
         if (!res.ok) throw new Error("Status update failed");
 
         if (job) job.status = newStatus;
-        showToast(`Status updated to "${newStatus}"`, true, () => {
+        const selectEl = document.getElementById(`status_${jobId}`);
+        if (selectEl) selectEl.value = newStatus;
+
+        const label = STATUS_LABELS[newStatus] || newStatus;
+        showToast(`Status updated to "${label}"`, true, () => {
             updateJobStatus(jobId, oldStatus);
         });
         fetchStats();
@@ -853,7 +874,10 @@ async function sendColdEmail() {
     btn.disabled = true;
 
     try {
-        const res = await fetch('/api/send-email', {
+        const endpoint = state.activeJobId
+            ? `/api/jobs/${state.activeJobId}/send-cold-email`
+            : '/api/send-email';
+        const res = await fetch(endpoint, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
@@ -863,12 +887,12 @@ async function sendColdEmail() {
             })
         });
         const data = await res.json();
-        if (data.status === 'sent') {
-            showToast("Email successfully delivered via Gmail SMTP with resume attached!");
+        if (res.ok && (data.success || data.status === 'sent')) {
+            showToast(data.message || "Email successfully delivered via Gmail SMTP with resume attached!");
             if (state.activeJobId) updateJobStatus(state.activeJobId, 'contacted');
             closeEmailModal();
         } else {
-            showToast(data.message || "Failed to dispatch email", false);
+            showToast(data.detail || data.message || "Failed to dispatch email", false);
         }
     } catch(err) {
         showToast("Network error: " + err.message, false);
@@ -893,7 +917,8 @@ async function openInterviewModalForJob(jobId) {
     try {
         const res = await fetch(`/api/jobs/${jobId}/interview-prep`);
         if (res.ok) {
-            const prep = await res.json();
+            const payload = await res.json();
+            const prep = payload.prep || payload;
             state.activeInterviewKit = prep;
             renderInterviewKit(prep);
         }

@@ -29,7 +29,7 @@
 
     <!-- Font Awesome Icons & Custom Design System Stylesheet -->
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
-    <link rel="stylesheet" href="styles.css">
+    <link rel="stylesheet" href="styles.css?v=20261202">
 </head>
 <body class="bg-zinc-950 text-zinc-100 min-h-screen flex flex-col antialiased selection:bg-emerald-500/30 selection:text-emerald-200">
 
@@ -228,6 +228,14 @@
                     <button onclick="setStatusFilter('saved')" class="status-tab btn-secondary shrink-0" data-status="saved" role="tab" aria-selected="false">
                         <span>Saved</span>
                         <span id="tabCountSaved" class="bg-zinc-800 text-zinc-300 text-xs px-2 py-0.5 rounded-full font-mono-code">0</span>
+                    </button>
+                    <button onclick="setStatusFilter('not_applied')" class="status-tab btn-secondary shrink-0" data-status="not_applied" role="tab" aria-selected="false">
+                        <span>Not Applied</span>
+                        <span id="tabCountNotApplied" class="bg-zinc-800 text-zinc-300 text-xs px-2 py-0.5 rounded-full font-mono-code">0</span>
+                    </button>
+                    <button onclick="setStatusFilter('fake_or_not_found')" class="status-tab btn-secondary shrink-0 text-rose-300" data-status="fake_or_not_found" role="tab" aria-selected="false">
+                        <span>Fake / Not Found</span>
+                        <span id="tabCountFlagged" class="bg-zinc-800 text-rose-300 text-xs px-2 py-0.5 rounded-full font-mono-code">0</span>
                     </button>
                 </div>
 
@@ -665,6 +673,6 @@
     </div>
 
     <!-- Frontend Interactive Application Logic -->
-    <script src="app.js" defer></script>
+    <script src="app.js?v=20261202" defer></script>
 </body>
 </html>

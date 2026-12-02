@@ -84,6 +84,9 @@ async def security_headers(request: Request, call_next):
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
     response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+    path = request.url.path
+    if path == "/" or path.endswith((".html", ".js", ".css")):
+        response.headers["Cache-Control"] = "no-store, must-revalidate"
     return response
 
 # HTTP Request Logging Middleware
@@ -278,6 +281,7 @@ def get_job(job_id: str):
         raise HTTPException(status_code=404, detail="Job not found")
     return job
 
+@app.put("/api/jobs/{job_id}/status", tags=["Jobs"], summary="Update Application Status")
 @app.post("/api/jobs/{job_id}/status", tags=["Jobs"], summary="Update Application Status")
 def update_status(job_id: str, req: StatusUpdateRequest):
     """Updates job status (applied, contacted, interviewing, saved, rejected) and custom notes."""

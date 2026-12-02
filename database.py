@@ -431,6 +431,8 @@ class Database:
             contacted_jobs = self.jobs_col.count_documents({"status": "contacted"})
             interviewing_jobs = self.jobs_col.count_documents({"status": "interviewing"})
             saved_jobs = self.jobs_col.count_documents({"status": "saved"})
+            not_applied_jobs = self.jobs_col.count_documents({"status": "not_applied"})
+            flagged_jobs = self.jobs_col.count_documents({"status": "fake_or_not_found"})
 
             # Get distinct companies
             companies_count = len(self.jobs_col.distinct("company"))
@@ -443,6 +445,8 @@ class Database:
                 "contacted_jobs": contacted_jobs,
                 "interviewing_jobs": interviewing_jobs,
                 "saved_jobs": saved_jobs,
+                "not_applied_jobs": not_applied_jobs,
+                "flagged_jobs": flagged_jobs,
                 "distinct_companies": companies_count
             }
         except Exception as e:

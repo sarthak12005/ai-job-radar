@@ -13,6 +13,7 @@ import { STATUS_LABELS, type Job, type JobStatus } from '../types';
 
 interface JobCardProps {
   job: Job;
+  activeSearch?: string;
   onStatusChange: (jobId: string, nextStatus: JobStatus) => void;
   onSkillClick: (skill: string) => void;
   onOpenDetails: (job: Job) => void;
@@ -35,6 +36,7 @@ const CORE_STACK = new Set([
 
 export const JobCard: React.FC<JobCardProps> = ({
   job,
+  activeSearch = '',
   onStatusChange,
   onSkillClick,
   onOpenDetails,
@@ -166,15 +168,20 @@ export const JobCard: React.FC<JobCardProps> = ({
               <div className="flex flex-wrap gap-1.5 pt-1">
                 {job.matched_skills.map((skill) => {
                   const isCore = CORE_STACK.has(skill.toLowerCase());
+                  const isMatchedFilter =
+                    activeSearch.trim().length > 0 &&
+                    skill.toLowerCase() === activeSearch.trim().toLowerCase();
                   return (
                     <button
                       key={skill}
                       type="button"
                       onClick={() => onSkillClick(skill)}
-                      className={`h-6 px-2 rounded-[6px] text-[12px] border transition-colors ${
-                        isCore
-                          ? 'bg-[#1a1e28] text-[#eef0f5] border-[rgba(238,240,245,0.14)] hover:border-[rgba(238,240,245,0.28)]'
-                          : 'bg-[#0b0d14] text-[#7a8296] border-[rgba(238,240,245,0.08)] hover:text-[#eef0f5]'
+                      className={`h-7 sm:h-6 px-2.5 sm:px-2 rounded-[6px] text-[12px] border transition-colors ${
+                        isMatchedFilter
+                          ? 'bg-[#4cc38a]/15 text-[#4cc38a] border-[#4cc38a]/35'
+                          : isCore
+                            ? 'bg-[#1a1e28] text-[#eef0f5] border-[rgba(238,240,245,0.14)] hover:border-[rgba(238,240,245,0.28)]'
+                            : 'bg-[#0b0d14] text-[#7a8296] border-[rgba(238,240,245,0.08)] hover:text-[#eef0f5]'
                       }`}
                     >
                       {skill}
@@ -192,7 +199,7 @@ export const JobCard: React.FC<JobCardProps> = ({
             aria-label={`Update status for ${job.title}`}
             value={job.status || 'new'}
             onChange={(e) => onStatusChange(job._id, e.target.value as JobStatus)}
-            className="h-9 px-2.5 rounded-[8px] bg-[#0b0d14] border border-[rgba(238,240,245,0.1)] text-[12px] text-[#eef0f5] focus:outline-none focus:border-[#4cc38a]"
+            className="min-h-[40px] sm:min-h-0 h-9 px-2.5 rounded-[8px] bg-[#0b0d14] border border-[rgba(238,240,245,0.1)] text-[12px] text-[#eef0f5] focus:border-[#4cc38a]"
           >
             {Object.entries(STATUS_LABELS).map(([val, label]) => (
               <option key={val} value={val}>
@@ -204,7 +211,7 @@ export const JobCard: React.FC<JobCardProps> = ({
           <button
             type="button"
             onClick={() => onOpenDetails(job)}
-            className="h-9 px-3 rounded-[8px] bg-[#1a1e28] hover:bg-[#232836] border border-[rgba(238,240,245,0.08)] text-[12px] text-[#eef0f5] inline-flex items-center gap-1.5 transition-colors"
+            className="min-h-[40px] sm:min-h-0 h-9 px-3 rounded-[8px] bg-[#1a1e28] hover:bg-[#232836] border border-[rgba(238,240,245,0.08)] text-[12px] text-[#eef0f5] inline-flex items-center gap-1.5 transition-colors active:scale-[0.98]"
           >
             <FileText className="w-3.5 h-3.5 text-[#a3a9b8]" strokeWidth={1.5} />
             <span>View JD</span>
@@ -213,7 +220,7 @@ export const JobCard: React.FC<JobCardProps> = ({
           <button
             type="button"
             onClick={() => onOpenPrep(job)}
-            className="h-9 px-3 rounded-[8px] bg-[#1a1e28] hover:bg-[#232836] border border-[rgba(238,240,245,0.08)] text-[12px] text-[#eef0f5] inline-flex items-center gap-1.5 transition-colors"
+            className="min-h-[40px] sm:min-h-0 h-9 px-3 rounded-[8px] bg-[#1a1e28] hover:bg-[#232836] border border-[rgba(238,240,245,0.08)] text-[12px] text-[#eef0f5] inline-flex items-center gap-1.5 transition-colors active:scale-[0.98]"
           >
             <GraduationCap className="w-3.5 h-3.5 text-[#a3a9b8]" strokeWidth={1.5} />
             <span>Prep</span>
@@ -222,7 +229,7 @@ export const JobCard: React.FC<JobCardProps> = ({
           <button
             type="button"
             onClick={() => onOpenOutreach(job)}
-            className="h-9 px-3 rounded-[8px] bg-[#eef0f5] hover:bg-white text-[#0b0d14] font-medium text-[12px] inline-flex items-center gap-1.5 transition-colors"
+            className="min-h-[40px] sm:min-h-0 h-9 px-3 rounded-[8px] bg-[#eef0f5] hover:bg-white text-[#0b0d14] font-medium text-[12px] inline-flex items-center gap-1.5 transition-colors active:scale-[0.98]"
           >
             <Send className="w-3.5 h-3.5" strokeWidth={1.5} />
             <span>Outreach</span>
@@ -232,7 +239,7 @@ export const JobCard: React.FC<JobCardProps> = ({
             href={job.url}
             target="_blank"
             rel="noopener noreferrer"
-            className="h-9 px-2.5 rounded-[8px] bg-transparent hover:bg-[#1a1e28] border border-[rgba(238,240,245,0.08)] text-[12px] text-[#a3a9b8] hover:text-[#eef0f5] inline-flex items-center gap-1 transition-colors"
+            className="min-h-[40px] sm:min-h-0 h-9 px-2.5 rounded-[8px] bg-transparent hover:bg-[#1a1e28] border border-[rgba(238,240,245,0.08)] text-[12px] text-[#a3a9b8] hover:text-[#eef0f5] inline-flex items-center gap-1 transition-colors active:scale-[0.98]"
             title="Open official application page"
           >
             <span>Apply</span>

@@ -3,12 +3,16 @@ import type { StatsResponse } from '../types';
 
 interface TelemetryStripProps {
   stats: StatsResponse | null;
+  activeStatus: string;
+  minScore: number;
   onSelectStatus: (status: string) => void;
   onSelectMinScore: (score: number) => void;
 }
 
 export const TelemetryStrip: React.FC<TelemetryStripProps> = ({
   stats,
+  activeStatus,
+  minScore,
   onSelectStatus,
   onSelectMinScore,
 }) => {
@@ -17,6 +21,18 @@ export const TelemetryStrip: React.FC<TelemetryStripProps> = ({
   const contacted = stats?.contacted_jobs ?? 0;
   const interviewing = stats?.interviewing_jobs ?? 0;
   const companies = stats?.distinct_companies ?? 0;
+
+  const isAllActive = activeStatus === 'all' && minScore === 0;
+  const isHighActive = minScore >= 70;
+  const isContactedActive = activeStatus === 'contacted';
+  const isInterviewingActive = activeStatus === 'interviewing';
+
+  const cardClass = (active: boolean) =>
+    `text-left rounded-[12px] p-4 border transition-colors active:scale-[0.99] ${
+      active
+        ? 'bg-[#1a1e28] border-[rgba(238,240,245,0.2)] shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]'
+        : 'bg-[#11141c] hover:bg-[#1a1e28] border-[rgba(238,240,245,0.08)]'
+    }`;
 
   const segments = [
     { label: 'New', count: stats?.new_jobs ?? 0, color: '#7a8296' },
@@ -37,7 +53,8 @@ export const TelemetryStrip: React.FC<TelemetryStripProps> = ({
         <button
           type="button"
           onClick={() => onSelectStatus('all')}
-          className="text-left bg-[#11141c] hover:bg-[#1a1e28] border border-[rgba(238,240,245,0.08)] rounded-[12px] p-4 transition-colors"
+          aria-pressed={isAllActive}
+          className={cardClass(isAllActive)}
         >
           <div className="text-[12px] text-[#7a8296]">Tracked roles</div>
           <div className="text-[28px] leading-none font-medium text-[#eef0f5] font-mono-tabular mt-2">
@@ -50,8 +67,9 @@ export const TelemetryStrip: React.FC<TelemetryStripProps> = ({
 
         <button
           type="button"
-          onClick={() => onSelectMinScore(70)}
-          className="text-left bg-[#11141c] hover:bg-[#1a1e28] border border-[rgba(238,240,245,0.08)] rounded-[12px] p-4 transition-colors"
+          onClick={() => onSelectMinScore(isHighActive ? 0 : 70)}
+          aria-pressed={isHighActive}
+          className={cardClass(isHighActive)}
         >
           <div className="text-[12px] text-[#7a8296]">High fit (70%+)</div>
           <div className="text-[28px] leading-none font-medium text-[#4cc38a] font-mono-tabular mt-2">
@@ -64,8 +82,9 @@ export const TelemetryStrip: React.FC<TelemetryStripProps> = ({
 
         <button
           type="button"
-          onClick={() => onSelectStatus('contacted')}
-          className="text-left bg-[#11141c] hover:bg-[#1a1e28] border border-[rgba(238,240,245,0.08)] rounded-[12px] p-4 transition-colors"
+          onClick={() => onSelectStatus(isContactedActive ? 'all' : 'contacted')}
+          aria-pressed={isContactedActive}
+          className={cardClass(isContactedActive)}
         >
           <div className="text-[12px] text-[#7a8296]">Outreach sent</div>
           <div className="text-[28px] leading-none font-medium text-[#eef0f5] font-mono-tabular mt-2">
@@ -78,8 +97,9 @@ export const TelemetryStrip: React.FC<TelemetryStripProps> = ({
 
         <button
           type="button"
-          onClick={() => onSelectStatus('interviewing')}
-          className="text-left bg-[#11141c] hover:bg-[#1a1e28] border border-[rgba(238,240,245,0.08)] rounded-[12px] p-4 transition-colors"
+          onClick={() => onSelectStatus(isInterviewingActive ? 'all' : 'interviewing')}
+          aria-pressed={isInterviewingActive}
+          className={cardClass(isInterviewingActive)}
         >
           <div className="text-[12px] text-[#7a8296]">Interviewing</div>
           <div className="text-[28px] leading-none font-medium text-[#eef0f5] font-mono-tabular mt-2">

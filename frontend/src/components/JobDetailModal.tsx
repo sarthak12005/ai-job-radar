@@ -66,6 +66,9 @@ export const JobDetailModal: React.FC<JobDetailModalProps> = ({
 
   return (
     <div
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
       role="dialog"
       aria-modal="true"
@@ -180,7 +183,7 @@ export const JobDetailModal: React.FC<JobDetailModalProps> = ({
               <select
                 value={status}
                 onChange={(e) => setStatus(e.target.value as JobStatus)}
-                className="h-8 px-2.5 rounded-[6px] bg-[#11141c] border border-[rgba(238,240,245,0.1)] text-[12px] text-[#eef0f5] focus:outline-none focus:border-[#4cc38a]"
+                className="h-8 px-2.5 rounded-[6px] bg-[#11141c] border border-[rgba(238,240,245,0.1)] text-[12px] text-[#eef0f5] focus:border-[#4cc38a]"
               >
                 {Object.entries(STATUS_LABELS).map(([val, label]) => (
                   <option key={val} value={val}>
@@ -194,7 +197,7 @@ export const JobDetailModal: React.FC<JobDetailModalProps> = ({
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
               placeholder="Add recruiter contact notes, referral links, or interview dates"
-              className="w-full rounded-[8px] bg-[#11141c] border border-[rgba(238,240,245,0.1)] p-3 text-[13px] text-[#eef0f5] placeholder-[#7a8296] focus:outline-none focus:border-[#4cc38a]"
+              className="w-full rounded-[8px] bg-[#11141c] border border-[rgba(238,240,245,0.1)] p-3 text-[13px] text-[#eef0f5] placeholder-[#7a8296] focus:border-[#4cc38a]"
             />
             <button
               type="button"

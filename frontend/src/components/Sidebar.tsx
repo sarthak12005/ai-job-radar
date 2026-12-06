@@ -154,7 +154,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               type="date"
               value={isCustomDate ? filters.crawlDate : ''}
               onChange={(e) => onUpdate({ crawlDate: e.target.value || 'all', page: 1 })}
-              className="w-full h-8 px-2 rounded-[6px] bg-[#11141c] border border-[rgba(238,240,245,0.08)] text-[12px] font-mono-tabular text-[#eef0f5] focus:outline-none focus:border-[#4cc38a]"
+              className="w-full h-8 px-2 rounded-[6px] bg-[#11141c] border border-[rgba(238,240,245,0.08)] text-[12px] font-mono-tabular text-[#eef0f5] focus:border-[#4cc38a]"
             />
           </div>
         </div>
@@ -175,7 +175,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             id="countrySelect"
             value={filters.country}
             onChange={(e) => handleCountryChange(e.target.value)}
-            className="w-full h-9 px-2.5 rounded-[8px] bg-[#11141c] border border-[rgba(238,240,245,0.08)] text-[13px] text-[#eef0f5] focus:outline-none focus:border-[#4cc38a]"
+            className="w-full h-9 px-2.5 rounded-[8px] bg-[#11141c] border border-[rgba(238,240,245,0.08)] text-[13px] text-[#eef0f5] focus:border-[#4cc38a]"
           >
             <option value="India">India</option>
             <option value="United States">United States</option>
@@ -193,7 +193,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             id="hubSelect"
             value={filters.state}
             onChange={(e) => onUpdate({ state: e.target.value, page: 1 })}
-            className="w-full h-9 px-2.5 rounded-[8px] bg-[#11141c] border border-[rgba(238,240,245,0.08)] text-[13px] text-[#eef0f5] focus:outline-none focus:border-[#4cc38a]"
+            className="w-full h-9 px-2.5 rounded-[8px] bg-[#11141c] border border-[rgba(238,240,245,0.08)] text-[13px] text-[#eef0f5] focus:border-[#4cc38a]"
           >
             {hubs.map((h) => (
               <option key={h.val} value={h.val}>

@@ -89,6 +89,9 @@ export const CrawlModal: React.FC<CrawlModalProps> = ({ open, onClose, onStarted
 
   return (
     <div
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
       role="dialog"
       aria-modal="true"
@@ -124,7 +127,7 @@ export const CrawlModal: React.FC<CrawlModalProps> = ({ open, onClose, onStarted
                 id="crawlCountrySelect"
                 value={country}
                 onChange={(e) => handleCountryChange(e.target.value)}
-                className="w-full h-9 px-3 rounded-[8px] bg-[#0b0d14] border border-[rgba(238,240,245,0.1)] text-[13px] text-[#eef0f5] focus:outline-none focus:border-[#4cc38a]"
+                className="w-full h-9 px-3 rounded-[8px] bg-[#0b0d14] border border-[rgba(238,240,245,0.1)] text-[13px] text-[#eef0f5] focus:border-[#4cc38a]"
               >
                 <option value="India">India</option>
                 <option value="United States">United States</option>
@@ -142,7 +145,7 @@ export const CrawlModal: React.FC<CrawlModalProps> = ({ open, onClose, onStarted
                 id="crawlHubSelect"
                 value={stateHub}
                 onChange={(e) => setStateHub(e.target.value)}
-                className="w-full h-9 px-3 rounded-[8px] bg-[#0b0d14] border border-[rgba(238,240,245,0.1)] text-[13px] text-[#eef0f5] focus:outline-none focus:border-[#4cc38a]"
+                className="w-full h-9 px-3 rounded-[8px] bg-[#0b0d14] border border-[rgba(238,240,245,0.1)] text-[13px] text-[#eef0f5] focus:border-[#4cc38a]"
               >
                 {hubs.map((h) => (
                   <option key={h.val} value={h.val}>
@@ -206,14 +209,14 @@ export const CrawlModal: React.FC<CrawlModalProps> = ({ open, onClose, onStarted
                 value={newCompany}
                 onChange={(e) => setNewCompany(e.target.value)}
                 placeholder="Company"
-                className="w-28 h-8 px-2.5 rounded-[6px] bg-[#0b0d14] border border-[rgba(238,240,245,0.1)] text-[12px] text-[#eef0f5] placeholder-[#7a8296] focus:outline-none focus:border-[#4cc38a]"
+                className="w-28 h-8 px-2.5 rounded-[6px] bg-[#0b0d14] border border-[rgba(238,240,245,0.1)] text-[12px] text-[#eef0f5] placeholder-[#7a8296] focus:border-[#4cc38a]"
               />
               <input
                 type="url"
                 value={newUrl}
                 onChange={(e) => setNewUrl(e.target.value)}
                 placeholder="https://company.com/careers"
-                className="flex-1 h-8 px-2.5 rounded-[6px] bg-[#0b0d14] border border-[rgba(238,240,245,0.1)] text-[12px] text-[#eef0f5] placeholder-[#7a8296] focus:outline-none focus:border-[#4cc38a]"
+                className="flex-1 h-8 px-2.5 rounded-[6px] bg-[#0b0d14] border border-[rgba(238,240,245,0.1)] text-[12px] text-[#eef0f5] placeholder-[#7a8296] focus:border-[#4cc38a]"
               />
               <button
                 type="button"

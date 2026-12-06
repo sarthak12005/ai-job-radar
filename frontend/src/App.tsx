@@ -342,6 +342,8 @@ export function App() {
         <main className="max-w-[1440px] w-full mx-auto px-4 sm:px-8 py-6 space-y-6 flex-1">
           <TelemetryStrip
             stats={stats}
+            activeStatus={filters.status}
+            minScore={filters.minScore}
             onSelectStatus={(status) => updateFilters({ status, page: 1 })}
             onSelectMinScore={(minScore) => updateFilters({ minScore, page: 1 })}
           />
@@ -363,7 +365,7 @@ export function App() {
                 onChange={(e) => setSearchDraft(e.target.value)}
                 placeholder="Search"
                 aria-label="Search roles, companies, or skills"
-                className="w-full h-9 pl-9 pr-14 rounded-[8px] bg-[#11141c] border border-[rgba(238,240,245,0.08)] text-[13px] text-[#eef0f5] placeholder-[#7a8296] focus:outline-none focus:border-[#4cc38a]"
+                className="w-full h-9 pl-9 pr-14 rounded-[8px] bg-[#11141c] border border-[rgba(238,240,245,0.08)] text-[13px] text-[#eef0f5] placeholder-[#7a8296] focus:border-[#4cc38a]"
               />
               {searchDraft ? (
                 <button
@@ -411,7 +413,7 @@ export function App() {
                     page: 1,
                   })
                 }
-                className="h-9 px-2.5 rounded-[8px] bg-[#11141c] border border-[rgba(238,240,245,0.08)] text-[12px] text-[#eef0f5] focus:outline-none focus:border-[#4cc38a]"
+                className="h-9 px-2.5 rounded-[8px] bg-[#11141c] border border-[rgba(238,240,245,0.08)] text-[12px] text-[#eef0f5] focus:border-[#4cc38a]"
               >
                 <option value="match_score">Sort: Match score</option>
                 <option value="date">Sort: Date crawled</option>
@@ -421,16 +423,28 @@ export function App() {
           </section>
 
           {/* Range / Pagination Header */}
-          <div className="flex items-center justify-between text-[12px] text-[#7a8296]">
-            <div>
-              Showing{' '}
-              <span className="font-mono-tabular text-[#eef0f5]">
-                {startRange}–{endRange}
-              </span>{' '}
-              of <span className="font-mono-tabular text-[#eef0f5]">{totalJobs}</span> roles
-              <span className="ml-2 text-[#7a8296]">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] text-[#7a8296]">
+            <div className="flex flex-wrap items-center gap-2">
+              <span>
+                Showing{' '}
+                <span className="font-mono-tabular text-[#eef0f5]">
+                  {startRange}–{endRange}
+                </span>{' '}
+                of <span className="font-mono-tabular text-[#eef0f5]">{totalJobs}</span> roles
+              </span>
+              <span className="text-[#7a8296]">
                 ({filters.country} / {filters.state} / {filters.minScore}%+)
               </span>
+              {filters.search ? (
+                <button
+                  type="button"
+                  onClick={() => setSearchDraft('')}
+                  className="inline-flex items-center gap-1 h-6 px-2 rounded-[6px] bg-[#4cc38a]/10 border border-[#4cc38a]/30 text-[#4cc38a] hover:bg-[#4cc38a]/15 transition-colors"
+                >
+                  <span>Filter: {filters.search}</span>
+                  <X className="w-3 h-3" strokeWidth={1.5} />
+                </button>
+              ) : null}
             </div>
 
             {totalPages > 1 ? (
@@ -514,6 +528,7 @@ export function App() {
                 <JobCard
                   key={job._id}
                   job={job}
+                  activeSearch={filters.search}
                   onStatusChange={handleStatusChange}
                   onSkillClick={(skill) => setSearchDraft(skill)}
                   onOpenDetails={setDetailJob}

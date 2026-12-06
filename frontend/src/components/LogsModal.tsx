@@ -40,6 +40,9 @@ export const LogsModal: React.FC<LogsModalProps> = ({ open, onClose }) => {
 
   return (
     <div
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
       role="dialog"
       aria-modal="true"
@@ -81,7 +84,7 @@ export const LogsModal: React.FC<LogsModalProps> = ({ open, onClose }) => {
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
             placeholder="Filter by keyword (ERROR, LinkedIn, Greenhouse)"
-            className="w-full h-9 px-3 rounded-[8px] bg-[#11141c] border border-[rgba(238,240,245,0.1)] text-[12px] font-mono-tabular text-[#eef0f5] placeholder-[#7a8296] focus:outline-none focus:border-[#4cc38a]"
+            className="w-full h-9 px-3 rounded-[8px] bg-[#11141c] border border-[rgba(238,240,245,0.1)] text-[12px] font-mono-tabular text-[#eef0f5] placeholder-[#7a8296] focus:border-[#4cc38a]"
           />
         </div>
 

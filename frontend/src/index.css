@@ -24,6 +24,10 @@
   --ease-ui: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
+html {
+  scroll-padding-top: 64px;
+}
+
 html,
 body {
   font-family: 'IBM Plex Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
@@ -31,6 +35,17 @@ body {
   color: var(--text-primary);
   font-size: 14px;
   line-height: 1.5;
+}
+
+button:not(:disabled),
+a[href],
+select {
+  cursor: pointer;
+}
+
+:where(button, a, input, select, textarea, [tabindex]):focus-visible {
+  outline: 2px solid var(--accent-positive);
+  outline-offset: 2px;
 }
 
 .font-mono-tabular {

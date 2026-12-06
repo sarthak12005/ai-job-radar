@@ -124,6 +124,9 @@ export const OutreachModal: React.FC<OutreachModalProps> = ({
 
   return (
     <div
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
       role="dialog"
       aria-modal="true"
@@ -209,7 +212,7 @@ export const OutreachModal: React.FC<OutreachModalProps> = ({
                 type="email"
                 value={recipient}
                 onChange={(e) => setRecipient(e.target.value)}
-                className="w-full h-9 px-3 rounded-[8px] bg-[#0b0d14] border border-[rgba(238,240,245,0.1)] text-[13px] text-[#eef0f5] focus:outline-none focus:border-[#4cc38a]"
+                className="w-full h-9 px-3 rounded-[8px] bg-[#0b0d14] border border-[rgba(238,240,245,0.1)] text-[13px] text-[#eef0f5] focus:border-[#4cc38a]"
               />
             </div>
             <div>
@@ -227,7 +230,7 @@ export const OutreachModal: React.FC<OutreachModalProps> = ({
                   value={adminKey}
                   onChange={(e) => setAdminKey(e.target.value)}
                   placeholder="Optional X-Admin-Key"
-                  className="w-full h-9 pl-8 pr-3 rounded-[8px] bg-[#0b0d14] border border-[rgba(238,240,245,0.1)] text-[13px] text-[#eef0f5] placeholder-[#7a8296] focus:outline-none focus:border-[#4cc38a]"
+                  className="w-full h-9 pl-8 pr-3 rounded-[8px] bg-[#0b0d14] border border-[rgba(238,240,245,0.1)] text-[13px] text-[#eef0f5] placeholder-[#7a8296] focus:border-[#4cc38a]"
                 />
               </div>
             </div>
@@ -262,7 +265,7 @@ export const OutreachModal: React.FC<OutreachModalProps> = ({
               rows={8}
               value={body}
               onChange={(e) => setBody(e.target.value)}
-              className="w-full rounded-[8px] bg-[#0b0d14] border border-[rgba(238,240,245,0.1)] p-3 text-[13px] font-mono-tabular text-[#eef0f5] leading-relaxed focus:outline-none focus:border-[#4cc38a]"
+              className="w-full rounded-[8px] bg-[#0b0d14] border border-[rgba(238,240,245,0.1)] p-3 text-[13px] font-mono-tabular text-[#eef0f5] leading-relaxed focus:border-[#4cc38a]"
             />
           </div>
 
@@ -274,7 +277,7 @@ export const OutreachModal: React.FC<OutreachModalProps> = ({
                 aria-label="Resume attachment"
                 value={selectedResume}
                 onChange={(e) => setSelectedResume(e.target.value)}
-                className="flex-1 min-w-0 h-8 px-2 rounded-[6px] bg-[#11141c] border border-[rgba(238,240,245,0.08)] text-[12px] font-mono-tabular text-[#eef0f5] focus:outline-none focus:border-[#4cc38a]"
+                className="flex-1 min-w-0 h-8 px-2 rounded-[6px] bg-[#11141c] border border-[rgba(238,240,245,0.08)] text-[12px] font-mono-tabular text-[#eef0f5] focus:border-[#4cc38a]"
               >
                 {resumes.length > 0 ? (
                   resumes.map((r) => (

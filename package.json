@@ -6,7 +6,9 @@
     "start": "python run.py",
     "dev": "python run.py",
     "crawl": "python run.py --crawl",
-    "mail": "python run.py --mail"
+    "mail": "python run.py --mail",
+    "frontend:dev": "npm --prefix frontend run dev",
+    "frontend:build": "npm --prefix frontend run build"
   },
   "keywords": [
     "job-crawler",

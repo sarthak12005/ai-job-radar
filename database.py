@@ -38,8 +38,11 @@ class Database:
             self.jobs_col.create_index([("company", pymongo.ASCENDING)])
             self.jobs_col.create_index([("status", pymongo.ASCENDING)])
             self.jobs_col.create_index([("created_at", pymongo.DESCENDING)])
+            self.jobs_col.create_index([("crawled_date", pymongo.DESCENDING)])
+            self.jobs_col.create_index([("last_scraped_at", pymongo.DESCENDING)])
             logger.info(f"Connected to MongoDB database '{self.db_name}' successfully.")
             self._backfill_countries()
+            self._backfill_crawled_dates()
         except Exception as e:
             logger.error(f"Failed to connect to MongoDB: {e}")
 
@@ -102,6 +105,112 @@ class Database:
         except Exception as e:
             logger.debug(f"LinkedIn metadata backfill note: {e}")
 
+    def _backfill_crawled_dates(self):
+        """Backfills normalized YYYY-MM-DD crawled_date for existing documents missing it."""
+        try:
+            if self.jobs_col is None:
+                return
+            missing = list(
+                self.jobs_col.find(
+                    {"$or": [{"crawled_date": {"$exists": False}}, {"crawled_date": ""}]},
+                    {"_id": 1, "last_scraped_at": 1, "created_at": 1, "date_posted": 1}
+                )
+            )
+            if not missing:
+                return
+            updates = []
+            today_str = datetime.date.today().isoformat()
+            for doc in missing:
+                dt = doc.get("last_scraped_at") or doc.get("created_at")
+                if isinstance(dt, datetime.datetime):
+                    c_date = dt.date().isoformat()
+                elif isinstance(dt, str) and len(dt) >= 10:
+                    c_date = dt[:10]
+                else:
+                    c_date = today_str
+                updates.append(UpdateOne({"_id": doc["_id"]}, {"$set": {"crawled_date": c_date}}))
+            if updates:
+                self.jobs_col.bulk_write(updates, ordered=False)
+                logger.info(f"Backfilled crawled_date for {len(updates)} existing jobs.")
+        except Exception as e:
+            logger.debug(f"Crawled date backfill note: {e}")
+
+    @staticmethod
+    def _format_crawled_tag(crawled_date_str: str) -> str:
+        if not crawled_date_str:
+            return "Crawled Recently"
+        today = datetime.date.today()
+        yesterday = today - datetime.timedelta(days=1)
+        if crawled_date_str == today.isoformat():
+            return "Crawled Today"
+        if crawled_date_str == yesterday.isoformat():
+            return "Crawled Yesterday"
+        try:
+            parsed = datetime.date.fromisoformat(crawled_date_str[:10])
+            return f"Crawled {parsed.strftime('%b %d')}"
+        except ValueError:
+            return f"Crawled {crawled_date_str}"
+
+    @classmethod
+    def _serialize_job_doc(cls, doc: Dict[str, Any]) -> Dict[str, Any]:
+        doc["_id"] = str(doc["_id"])
+        for dt_field in ("created_at", "last_scraped_at", "applied_at", "contacted_at"):
+            if isinstance(doc.get(dt_field), datetime.datetime):
+                doc[dt_field] = doc[dt_field].isoformat()
+
+        crawled_date = doc.get("crawled_date")
+        if not crawled_date:
+            raw_ts = doc.get("last_scraped_at") or doc.get("created_at") or ""
+            crawled_date = raw_ts[:10] if isinstance(raw_ts, str) and len(raw_ts) >= 10 else ""
+        doc["crawled_date"] = crawled_date
+        doc["crawled_tag"] = cls._format_crawled_tag(crawled_date)
+        return doc
+
+    @staticmethod
+    def _append_and_clause(query: Dict[str, Any], clause: Dict[str, Any]) -> None:
+        if "$and" in query:
+            query["$and"].append(clause)
+        elif "$or" in query:
+            existing_or = query.pop("$or")
+            query["$and"] = [{"$or": existing_or}, clause]
+        else:
+            query["$and"] = [clause]
+
+    @staticmethod
+    def _build_crawl_date_clause(crawl_date: str) -> Optional[Dict[str, Any]]:
+        val = (crawl_date or "").strip().lower()
+        if not val or val in ("all", "any"):
+            return None
+
+        today = datetime.date.today()
+        if val == "today":
+            target_date = today
+        elif val == "yesterday":
+            target_date = today - datetime.timedelta(days=1)
+        elif val in ("last_7_days", "7d", "week"):
+            start_date = today - datetime.timedelta(days=6)
+            start_dt = datetime.datetime.combine(start_date, datetime.time.min)
+            return {
+                "$or": [
+                    {"crawled_date": {"$gte": start_date.isoformat()}},
+                    {"last_scraped_at": {"$gte": start_dt}},
+                ]
+            }
+        else:
+            try:
+                target_date = datetime.date.fromisoformat(val[:10])
+            except ValueError:
+                return None
+
+        start_dt = datetime.datetime.combine(target_date, datetime.time.min)
+        end_dt = start_dt + datetime.timedelta(days=1)
+        return {
+            "$or": [
+                {"crawled_date": target_date.isoformat()},
+                {"last_scraped_at": {"$gte": start_dt, "$lt": end_dt}},
+            ]
+        }
+
     def is_connected(self) -> bool:
         if not self.client:
             return False
@@ -156,6 +265,7 @@ class Database:
             return {"inserted": 0, "updated": 0}
 
         now = datetime.datetime.now()
+        crawled_date_str = now.date().isoformat()
         inserted_count = 0
         updated_count = 0
 
@@ -192,12 +302,14 @@ class Database:
                 "linkedin_contacts": job.get("linkedin_contacts", []),
                 "linkedin_search_url": job.get("linkedin_search_url", ""),
                 "linkedin_connection_note": job.get("linkedin_connection_note", ""),
+                "crawled_date": crawled_date_str,
                 "last_scraped_at": now
             }
 
             # On insert only
             set_on_insert = {
                 "created_at": now,
+                "first_crawled_date": crawled_date_str,
                 "status": "new",
                 "notes": "",
                 "applied_at": None,
@@ -225,13 +337,14 @@ class Database:
         status: Optional[str] = None,
         country: Optional[str] = None,
         state: Optional[str] = None,
+        crawl_date: Optional[str] = None,
         min_score: int = 0,
         sort_by: str = "match_score",
         sort_order: int = -1,
         limit: int = 10,
         skip: int = 0
     ) -> Dict[str, Any]:
-        """Fetches jobs with flexible search, location filtering, and structured pagination."""
+        """Fetches jobs with flexible search, location/date filtering, and structured pagination."""
         if self.jobs_col is None:
             return {
                 "jobs": [],
@@ -244,7 +357,7 @@ class Database:
                 "has_prev": False
             }
 
-        query = {}
+        query: Dict[str, Any] = {}
 
         if min_score > 0:
             query["match_score"] = {"$gte": min_score}
@@ -252,29 +365,35 @@ class Database:
         if status and status.lower() != "all":
             query["status"] = status.lower()
 
+        # Crawl Date Filter (today, yesterday, last_7_days, or YYYY-MM-DD)
+        if crawl_date:
+            date_clause = self._build_crawl_date_clause(crawl_date)
+            if date_clause:
+                self._append_and_clause(query, date_clause)
+
         # Country Filter
         if country and country.lower() not in ["all", "any", "all countries", ""]:
             c_norm = country.strip()
             if c_norm.lower() == "india":
-                query["$or"] = [
+                self._append_and_clause(query, {"$or": [
                     {"country": "India"},
                     {"location": {"$regex": r"india|pune|bangalore|bengaluru|mumbai|hyderabad|noida|gurgaon|gurugram|delhi|chennai", "$options": "i"}}
-                ]
+                ]})
             elif c_norm.lower() in ["united states", "us", "usa"]:
-                query["$or"] = [
+                self._append_and_clause(query, {"$or": [
                     {"country": "United States"},
                     {"location": {"$regex": r"united states|usa|\bus\b|san francisco|chicago|seattle|austin|new york|toronto|canada", "$options": "i"}}
-                ]
+                ]})
             elif c_norm.lower() in ["europe", "eu", "uk"]:
-                query["$or"] = [
+                self._append_and_clause(query, {"$or": [
                     {"country": "Europe"},
                     {"location": {"$regex": r"europe|uk|united kingdom|london|berlin|germany|spain|poland|amsterdam", "$options": "i"}}
-                ]
+                ]})
             elif c_norm.lower() in ["remote", "worldwide"]:
-                query["$or"] = [
+                self._append_and_clause(query, {"$or": [
                     {"country": "Remote"},
                     {"location": {"$regex": r"worldwide|anywhere|global|\bremote\b", "$options": "i"}}
-                ]
+                ]})
             else:
                 query["country"] = c_norm
 
@@ -290,14 +409,7 @@ class Database:
                     state_pattern = {"$regex": r"pune|maharashtra|hinjewadi|baner|magarpatta|kharadi|remote", "$options": "i"}
                 else:
                     state_pattern = {"$regex": clean_state, "$options": "i"}
-                state_match = {"$or": [{"location": state_pattern}, {"state": state_pattern}]}
-                if "$or" in query:
-                    existing_or = query.pop("$or")
-                    query["$and"] = [{"$or": existing_or}, state_match]
-                elif "$and" in query:
-                    query["$and"].append(state_match)
-                else:
-                    query["$or"] = state_match["$or"]
+                self._append_and_clause(query, {"$or": [{"location": state_pattern}, {"state": state_pattern}]})
 
         if search and search.strip():
             # SEC-04 Fix: escape regex metacharacters and bound length to prevent ReDoS
@@ -310,32 +422,15 @@ class Database:
                 {"matched_skills": regex},
                 {"match_summary": regex}
             ]}
-            if "$and" in query:
-                query["$and"].append(search_clause)
-            elif "$or" in query:
-                existing_or = query.pop("$or")
-                query["$and"] = [{"$or": existing_or}, search_clause]
-            else:
-                query["$or"] = search_clause["$or"]
+            self._append_and_clause(query, search_clause)
 
         # Sorting
-        sort_field = "match_score" if sort_by == "match_score" else ("created_at" if sort_by == "date" else "company")
+        sort_field = "match_score" if sort_by == "match_score" else ("last_scraped_at" if sort_by == "date" else "company")
         
         total_count = self.jobs_col.count_documents(query)
         cursor = self.jobs_col.find(query).sort(sort_field, sort_order).skip(skip).limit(limit)
 
-        jobs = []
-        for doc in cursor:
-            doc["_id"] = str(doc["_id"])
-            if isinstance(doc.get("created_at"), datetime.datetime):
-                doc["created_at"] = doc["created_at"].isoformat()
-            if isinstance(doc.get("last_scraped_at"), datetime.datetime):
-                doc["last_scraped_at"] = doc["last_scraped_at"].isoformat()
-            if isinstance(doc.get("applied_at"), datetime.datetime):
-                doc["applied_at"] = doc["applied_at"].isoformat()
-            if isinstance(doc.get("contacted_at"), datetime.datetime):
-                doc["contacted_at"] = doc["contacted_at"].isoformat()
-            jobs.append(doc)
+        jobs = [self._serialize_job_doc(doc) for doc in cursor]
 
         safe_limit = max(1, limit)
         total_pages = max(1, (total_count + safe_limit - 1) // safe_limit)
@@ -360,8 +455,8 @@ class Database:
         try:
             doc = self.jobs_col.find_one({"_id": ObjectId(job_id)})
             if doc:
-                doc["_id"] = str(doc["_id"])
-            return doc
+                return self._serialize_job_doc(doc)
+            return None
         except Exception:
             return None
 
@@ -433,6 +528,10 @@ class Database:
             saved_jobs = self.jobs_col.count_documents({"status": "saved"})
             not_applied_jobs = self.jobs_col.count_documents({"status": "not_applied"})
             flagged_jobs = self.jobs_col.count_documents({"status": "fake_or_not_found"})
+            today_clause = self._build_crawl_date_clause("today") or {}
+            yesterday_clause = self._build_crawl_date_clause("yesterday") or {}
+            today_jobs = self.jobs_col.count_documents(today_clause)
+            yesterday_jobs = self.jobs_col.count_documents(yesterday_clause)
 
             # Get distinct companies
             companies_count = len(self.jobs_col.distinct("company"))
@@ -447,6 +546,8 @@ class Database:
                 "saved_jobs": saved_jobs,
                 "not_applied_jobs": not_applied_jobs,
                 "flagged_jobs": flagged_jobs,
+                "today_jobs": today_jobs,
+                "yesterday_jobs": yesterday_jobs,
                 "distinct_companies": companies_count
             }
         except Exception as e:

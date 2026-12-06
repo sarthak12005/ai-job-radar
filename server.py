@@ -65,7 +65,7 @@ app = FastAPI(
 # SEC-03 Fix: Restrict CORS to trusted origins instead of wildcard with credentials
 ALLOWED_ORIGINS = os.getenv(
     "ALLOWED_ORIGINS",
-    "http://localhost:8000,http://127.0.0.1:8000,http://localhost:3000"
+    "http://localhost:8000,http://127.0.0.1:8000,http://localhost:3000,http://localhost:5173,http://127.0.0.1:5173,http://localhost:8081,http://127.0.0.1:8081"
 ).split(",")
 
 app.add_middleware(
@@ -250,6 +250,7 @@ def get_jobs(
     status: Optional[str] = Query(None, description="Status filter: all, new, applied, contacted, interviewing, saved, rejected"),
     country: Optional[str] = Query(None, description="Country filter: India, United States, Europe, Remote, All"),
     state: Optional[str] = Query(None, description="State or City hub filter (e.g. Pune, Bangalore, Mumbai)"),
+    crawl_date: Optional[str] = Query(None, description="Crawl date filter: all, today, yesterday, last_7_days, or YYYY-MM-DD"),
     min_score: int = Query(0, ge=0, le=100, description="Minimum match score (0-100)"),
     sort_by: str = Query("match_score", description="Sort field: match_score, date, or company"),
     sort_order: int = Query(-1, description="-1 for descending, 1 for ascending"),
@@ -266,6 +267,7 @@ def get_jobs(
         status=status,
         country=country,
         state=state,
+        crawl_date=crawl_date,
         min_score=min_score,
         sort_by=sort_by,
         sort_order=sort_order,
@@ -468,16 +470,20 @@ def export_excel():
 
 
 # ==========================================
-# Frontend Static Mount (Decoupled Client)
+# Frontend Static Mount (React / Vite Build)
 # ==========================================
-FRONTEND_DIR = getattr(config, "BASE_DIR", Path(__file__).resolve().parent) / "frontend"
+BASE_PROJECT_DIR = getattr(config, "BASE_DIR", Path(__file__).resolve().parent)
+FRONTEND_DIST_DIR = BASE_PROJECT_DIR / "frontend" / "dist"
+FRONTEND_DIR = BASE_PROJECT_DIR / "frontend"
 
-if FRONTEND_DIR.exists():
+if FRONTEND_DIST_DIR.exists():
+    app.mount("/", StaticFiles(directory=str(FRONTEND_DIST_DIR), html=True), name="frontend")
+elif FRONTEND_DIR.exists():
     app.mount("/", StaticFiles(directory=str(FRONTEND_DIR), html=True), name="frontend")
 else:
     @app.get("/", response_class=HTMLResponse)
     def fallback_index():
-        return HTMLResponse("<h1>Frontend directory not found</h1>", status_code=404)
+        return HTMLResponse("<h1>Frontend directory not found. Run npm run build in frontend/</h1>", status_code=404)
 
 if __name__ == "__main__":
     uvicorn.run("server:app", host="127.0.0.1", port=8000, reload=True)

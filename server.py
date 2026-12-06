@@ -198,8 +198,9 @@ def _background_crawl(send_mail: bool = False, country: str = "India", state: Op
         crawl_state["is_running"] = False
 
 def _daily_scheduler_loop():
-    """Checks the system time every 30s. Automatically triggers crawl & email ONLY at 8:30 AM IST."""
+    """Checks the system time every 30s. Triggers 08:30 AM crawl and cleans up 24h-expired Telegram alerts."""
     logger.info("Daily Scheduler active: checking local time. Target execution locked to 08:30 AM IST.")
+    tick = 0
     while scheduler_state["active"]:
         try:
             now = datetime.datetime.now()
@@ -209,8 +210,13 @@ def _daily_scheduler_loop():
                     scheduler_state["last_crawl_date"] = today_str
                     logger.info("⏰ [Scheduler] It is 08:30 AM IST! Automatically starting daily crawl & recruiter briefing...")
                     _background_crawl(send_mail=True)
+
+            # Every ~5 minutes, clear Telegram messages older than 24 hours
+            if tick % 10 == 0:
+                Notifier().cleanup_expired_messages()
         except Exception as e:
             logger.error(f"[Scheduler] Loop error: {e}")
+        tick += 1
         time.sleep(30)
 
 @app.on_event("startup")
@@ -629,6 +635,26 @@ def delete_career_site(url: str = Query(...)):
     sites = [s for s in _read_career_sites() if s.get("url", "").rstrip("/") != url.rstrip("/")]
     config.CAREER_SITES_FILE.write_text(json.dumps(sites, indent=2), encoding="utf-8")
     return {"success": True, "sites": sites}
+
+
+@app.get("/api/sources/health", tags=["Crawl Engine"], summary="Adaptive Source Health & Schedules")
+def get_sources_health():
+    from source_intelligence import SourceIntelligence
+    intel = SourceIntelligence(db_instance=db_instance)
+    return {"sources": intel.get_all_sources()}
+
+
+@app.post("/api/jobs/verify", tags=["Crawl Engine"], summary="Verify Active Job Application URLs")
+def verify_active_job_urls(limit: int = Query(25, ge=1, le=100)):
+    from job_crawler import JobCrawler
+    crawler = JobCrawler()
+    result = crawler.verify_active_jobs(db=db_instance, limit=limit)
+    return {"success": True, **result}
+
+
+@app.get("/api/analytics/discovery", tags=["Logs & Monitoring"], summary="Platform First-Discovery & Dedup Analytics")
+def get_discovery_analytics():
+    return db_instance.get_discovery_analytics()
 
 
 # ==========================================

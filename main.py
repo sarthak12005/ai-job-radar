@@ -71,6 +71,7 @@ def run_pipeline(min_score: int = 50, send_mail: bool = True, target_country: st
     try:
         notifier = Notifier()
         if notifier.is_configured():
+            notifier.cleanup_expired_messages()
             high_matches = [j for j in matched_jobs if j.get("match_score", 0) >= 75]
             if high_matches:
                 logger.info(f"Sending Telegram alerts for {len(high_matches)} prime opportunities...")

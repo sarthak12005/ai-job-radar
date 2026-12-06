@@ -1,6 +1,7 @@
 import re
 import json
 import html
+import hashlib
 import logging
 import datetime
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -9,6 +10,15 @@ import requests
 from bs4 import BeautifulSoup
 import config
 from logger_config import get_logger
+from database import db_instance
+from dedup_engine import (
+    normalize_url,
+    normalize_company_name,
+    compute_job_fingerprint,
+    are_jobs_near_duplicate,
+    classify_application_page,
+)
+from source_intelligence import SourceIntelligence
 
 logger = get_logger("JobCrawler")
 
@@ -217,40 +227,72 @@ class JobCrawler:
         })
         self.company_linkedin_cache = {}
 
-    def crawl_all(self, target_roles=None, days_back=2, target_country="India", target_state=None) -> list:
-        """Crawls all sources concurrently for jobs matching target country, state, and roles."""
+    def crawl_all(self, target_roles=None, days_back=2, target_country="India", target_state=None, respect_schedule: bool = False) -> list:
+        """
+        Crawls sources concurrently for jobs matching target country, state, and roles.
+        Uses SourceIntelligence for adaptive intervals, Retry-After compliance, and circuit breakers,
+        and 3-level deduplication (canonical URL, SHA-256 fingerprint, description similarity).
+        """
         roles = target_roles or config.TARGET_ROLES
         all_jobs = []
+        source_intel = SourceIntelligence(db_instance=db_instance)
 
         logger.info(f"Starting concurrent job crawl: country={target_country}, state={target_state or 'All'}, max_age={days_back}d across verified sources...")
-        tasks = [
-            ("Remotive", lambda: self._crawl_remotive(target_country=target_country)),
-            ("Jobicy", lambda: self._crawl_jobicy(target_country=target_country)),
-            ("RemoteOK", lambda: self._crawl_remoteok(target_country=target_country)),
-            ("ATS Career Pages", lambda: self._crawl_ats_career_pages(target_country=target_country, target_state=target_state, days_back=days_back)),
-            ("SmartRecruiters ATS", lambda: self._crawl_smartrecruiters_boards(target_country=target_country, target_state=target_state, days_back=days_back)),
-            ("LinkedIn Direct Jobs", lambda: self._crawl_linkedin_jobs(target_country=target_country, target_state=target_state, days_back=days_back)),
-            ("Company Career Sites", lambda: self._crawl_custom_career_sites(target_country=target_country, target_state=target_state, days_back=days_back)),
+        raw_tasks = [
+            ("Remotive", "search_discovery", lambda: self._crawl_remotive(target_country=target_country)),
+            ("Jobicy", "search_discovery", lambda: self._crawl_jobicy(target_country=target_country)),
+            ("RemoteOK", "search_discovery", lambda: self._crawl_remoteok(target_country=target_country)),
+            ("ATS Career Pages", "ats_board", lambda: self._crawl_ats_career_pages(target_country=target_country, target_state=target_state, days_back=days_back)),
+            ("SmartRecruiters ATS", "ats_board", lambda: self._crawl_smartrecruiters_boards(target_country=target_country, target_state=target_state, days_back=days_back)),
+            ("LinkedIn Direct Jobs", "search_discovery", lambda: self._crawl_linkedin_jobs(target_country=target_country, target_state=target_state, days_back=days_back)),
+            ("Company Career Sites", "active_career_page", lambda: self._crawl_custom_career_sites(target_country=target_country, target_state=target_state, days_back=days_back)),
         ]
 
         if self.firecrawl_key:
-            tasks.append(("Firecrawl Verified Radar", lambda: self._crawl_with_firecrawl(target_country=target_country, target_state=target_state, days_back=days_back)))
+            raw_tasks.append(("Firecrawl Verified Radar", "search_discovery", lambda: self._crawl_with_firecrawl(target_country=target_country, target_state=target_state, days_back=days_back)))
+
+        tasks = [
+            (name, stype, fn)
+            for name, stype, fn in raw_tasks
+            if source_intel.should_crawl(name, source_type=stype, force=not respect_schedule)
+        ]
 
         with ThreadPoolExecutor(max_workers=7) as executor:
-            future_to_source = {executor.submit(func): name for name, func in tasks}
+            future_to_source = {executor.submit(func): (name, stype) for name, stype, func in tasks}
             for future in as_completed(future_to_source):
-                src_name = future_to_source[future]
+                src_name, src_type = future_to_source[future]
                 try:
                     res = future.result()
                     all_jobs.extend(res)
+                    payload_sig = "|".join(sorted(normalize_url(j.get("url", "")) for j in res))
+                    content_hash = hashlib.sha256(payload_sig.encode("utf-8")).hexdigest() if payload_sig else "empty"
+                    source_intel.record_result(
+                        source_id=src_name,
+                        source_type=src_type,
+                        content_hash=content_hash,
+                        new_jobs_count=len(res),
+                        status_code=200,
+                    )
                     logger.info(f"{src_name} crawled: {len(res)} verified jobs")
                 except Exception as e:
+                    err_str = str(e)
+                    status_code = 429 if "429" in err_str else 500
+                    source_intel.record_result(
+                        source_id=src_name,
+                        source_type=src_type,
+                        status_code=status_code,
+                    )
                     logger.warning(f"{src_name} crawl error: {e}")
 
-        # Deduplicate, enforce global anti-noise / anti-fraud guard, and enrich
-        seen = set()
+        # 3-Level Deduplication + Anti-Noise/Anti-Fraud Guard + Enrichment
         deduped = []
+        by_canonical_url = {}
+        by_fingerprint = {}
+        by_company = {}
         rejected_count = 0
+        merged_dups = 0
+        now_iso = datetime.datetime.now().isoformat()
+
         for j in all_jobs:
             title_val = (j.get("title") or "").strip()
             url_val = (j.get("url") or "").strip()
@@ -267,33 +309,79 @@ class JobCrawler:
                 continue
 
             raw_comp = html.unescape(j.get("company", "").strip())
+            loc_val = j.get("location", "Remote")
             j["company"] = raw_comp
-            key = (raw_comp.lower(), title_val.lower())
-            url_key = url_val.lower()
-            if key not in seen and url_key not in seen:
-                seen.add(key)
-                if url_key:
-                    seen.add(url_key)
+            j["canonical_url"] = normalize_url(url_val)
+            j["fingerprint_sha256"] = compute_job_fingerprint(raw_comp, title_val, loc_val)
+            norm_comp = normalize_company_name(raw_comp)
+            page_cls = classify_application_page(url_val, j.get("source", ""))
+            j["is_direct_employer"] = page_cls["is_direct_employer"]
+            j["application_page_type"] = page_cls["application_page_type"]
 
-                # Assign normalized country if not present
-                if not j.get("country"):
-                    j["country"] = config.detect_country(j.get("location", ""))
+            # Check Level 1 (URL), Level 2 (SHA-256), Level 3 (Similarity)
+            matched_primary = None
+            dup_conf = 1.0
+            if j["canonical_url"] and j["canonical_url"] in by_canonical_url:
+                matched_primary = by_canonical_url[j["canonical_url"]]
+                dup_conf = 1.0
+            elif j["fingerprint_sha256"] in by_fingerprint:
+                matched_primary = by_fingerprint[j["fingerprint_sha256"]]
+                dup_conf = 0.99
+            elif norm_comp and norm_comp in by_company:
+                for cand in by_company[norm_comp]:
+                    is_dup, conf, _ = are_jobs_near_duplicate(j, cand)
+                    if is_dup:
+                        matched_primary = cand
+                        dup_conf = conf
+                        break
 
-                # Default verification fields if not set by source
-                j.setdefault("is_verified", True)
-                j.setdefault("verification_tier", "Verified Source")
-                j.setdefault("verification_badge", "Verified Single Role • 0 Fraud Flags")
+            src_entry = {"url": url_val, "source": j.get("source", "Web"), "discovered_at": now_iso}
 
-                # Enrich with HR / Recruiter email contact if missing
-                self._enrich_contact_email(j)
+            if matched_primary is not None:
+                merged_dups += 1
+                matched_primary.setdefault("source_urls", [])
+                if not any(normalize_url(s.get("url", "")) == j["canonical_url"] for s in matched_primary["source_urls"]):
+                    matched_primary["source_urls"].append(src_entry)
+                matched_primary["duplicate_confidence"] = max(
+                    float(matched_primary.get("duplicate_confidence", 1.0)), dup_conf
+                )
+                # Prefer direct employer application URL over aggregator URL
+                if j["is_direct_employer"] and not matched_primary.get("is_direct_employer", False):
+                    matched_primary["url"] = url_val
+                    matched_primary["canonical_url"] = j["canonical_url"]
+                    matched_primary["is_direct_employer"] = True
+                    matched_primary["application_page_type"] = j["application_page_type"]
+                continue
 
-                # Enrich with key company contacts & recruiters on LinkedIn
-                self._enrich_linkedin_contacts(j)
+            j["source_urls"] = [src_entry]
+            j["duplicate_confidence"] = 1.0
 
-                deduped.append(j)
+            # Assign normalized country if not present
+            if not j.get("country"):
+                j["country"] = config.detect_country(loc_val)
+
+            # Default verification fields if not set by source
+            j.setdefault("is_verified", True)
+            j.setdefault("verification_tier", "Verified Source")
+            j.setdefault("verification_badge", "Verified Single Role • 0 Fraud Flags")
+
+            # Enrich with HR / Recruiter email contact if missing
+            self._enrich_contact_email(j)
+
+            # Enrich with key company contacts & recruiters on LinkedIn
+            self._enrich_linkedin_contacts(j)
+
+            deduped.append(j)
+            if j["canonical_url"]:
+                by_canonical_url[j["canonical_url"]] = j
+            by_fingerprint[j["fingerprint_sha256"]] = j
+            if norm_comp:
+                by_company.setdefault(norm_comp, []).append(j)
 
         if rejected_count:
             logger.info(f"Global verification guard rejected {rejected_count} noisy/aggregator/suspicious entries.")
+        if merged_dups:
+            logger.info(f"3-level deduplication merged {merged_dups} cross-platform duplicate postings.")
         logger.info(f"Total unique verified recent jobs collected: {len(deduped)}")
         return deduped
 
@@ -1329,3 +1417,55 @@ class JobCrawler:
             f"I'd love to connect and share how my backend background fits your team's goals!"
         )
         return note[:298]
+
+    def verify_active_jobs(self, db=None, limit: int = 25) -> dict:
+        """
+        Periodically verifies active jobs' original application URLs and updates
+        job_status (ACTIVE, CLOSED, EXPIRED, UNVERIFIED) and last_verified_at.
+        """
+        target_db = db or db_instance
+        jobs = target_db.get_jobs_to_verify(limit=limit)
+        checked = 0
+        closed = 0
+        active = 0
+        unverified = 0
+        closed_markers = (
+            "no longer accepting applications",
+            "this job has expired",
+            "position has been filled",
+            "job you are looking for is no longer available",
+            "listing has been closed",
+        )
+
+        for job in jobs:
+            url = job.get("url")
+            jid = job.get("_id")
+            if not url or not jid:
+                continue
+            checked += 1
+            now = datetime.datetime.now()
+            next_status = "ACTIVE"
+            try:
+                resp = self.session.head(url, allow_redirects=True, timeout=7)
+                if resp.status_code in (404, 410):
+                    next_status = "CLOSED"
+                elif resp.status_code == 405 or resp.status_code >= 400:
+                    resp_get = self.session.get(url, allow_redirects=True, timeout=9)
+                    if resp_get.status_code in (404, 410):
+                        next_status = "CLOSED"
+                    elif resp_get.status_code >= 500:
+                        next_status = "UNVERIFIED"
+                    elif any(m in resp_get.text.lower()[:8000] for m in closed_markers):
+                        next_status = "CLOSED"
+            except Exception:
+                next_status = "UNVERIFIED"
+
+            target_db.update_job_lifecycle(jid, next_status, last_verified_at=now)
+            if next_status == "CLOSED":
+                closed += 1
+            elif next_status == "UNVERIFIED":
+                unverified += 1
+            else:
+                active += 1
+
+        return {"checked": checked, "active": active, "closed": closed, "unverified": unverified}

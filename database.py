@@ -9,6 +9,14 @@ from pymongo import MongoClient, UpdateOne
 
 import config
 from logger_config import get_logger
+from dedup_engine import (
+    normalize_url,
+    normalize_company_name,
+    compute_job_fingerprint,
+    are_jobs_near_duplicate,
+    classify_application_page,
+    compute_freshness_fields,
+)
 
 logger = get_logger("Database")
 
@@ -21,6 +29,7 @@ class Database:
         self.jobs_col = None
         self.runs_col = None
         self.outreach_col = None
+        self.telegram_col = None
         self.connect()
 
     def connect(self):
@@ -30,9 +39,15 @@ class Database:
             self.jobs_col = self.db["jobs"]
             self.runs_col = self.db["crawler_runs"]
             self.outreach_col = self.db["outreach_logs"]
+            self.telegram_col = self.db["telegram_messages"]
             
             # Create indexes
             self.jobs_col.create_index([("url", pymongo.ASCENDING)], unique=True)
+            self.jobs_col.create_index([("canonical_url", pymongo.ASCENDING)])
+            self.jobs_col.create_index([("fingerprint_sha256", pymongo.ASCENDING)])
+            self.jobs_col.create_index([("normalized_company", pymongo.ASCENDING)])
+            self.jobs_col.create_index([("job_status", pymongo.ASCENDING)])
+            self.jobs_col.create_index([("ranking_score", pymongo.DESCENDING)])
             self.jobs_col.create_index([("match_score", pymongo.DESCENDING)])
             self.jobs_col.create_index([("country", pymongo.ASCENDING)])
             self.jobs_col.create_index([("company", pymongo.ASCENDING)])
@@ -40,6 +55,8 @@ class Database:
             self.jobs_col.create_index([("created_at", pymongo.DESCENDING)])
             self.jobs_col.create_index([("crawled_date", pymongo.DESCENDING)])
             self.jobs_col.create_index([("last_scraped_at", pymongo.DESCENDING)])
+            self.jobs_col.create_index([("expires_at", pymongo.ASCENDING)])
+            self.telegram_col.create_index([("deleted", pymongo.ASCENDING), ("delete_at", pymongo.ASCENDING)])
             logger.info(f"Connected to MongoDB database '{self.db_name}' successfully.")
             self._backfill_countries()
             self._backfill_crawled_dates()
@@ -258,78 +275,195 @@ class Database:
 
     def upsert_jobs(self, jobs: List[Dict[str, Any]]) -> Dict[str, int]:
         """
-        Upserts jobs into MongoDB based on unique URL.
-        Preserves user-updated fields (status, notes) if the job already exists.
+        Upserts jobs into MongoDB with 3-level deduplication:
+        1. Canonical URL match
+        2. Exact SHA-256 fingerprint (normalized company + title + location)
+        3. Description/Title similarity within the same normalized company
+        Preserves user-updated fields (status, notes), first_seen_at, and discovered_first_by.
         """
         if self.jobs_col is None:
-            return {"inserted": 0, "updated": 0}
+            return {"inserted": 0, "updated": 0, "deduped": 0}
 
         now = datetime.datetime.now()
         crawled_date_str = now.date().isoformat()
         inserted_count = 0
         updated_count = 0
+        deduped_count = 0
 
-        operations = []
         for job in jobs:
-            url = job.get("url")
+            url = (job.get("url") or "").strip()
             if not url:
                 continue
 
+            canonical_url = job.get("canonical_url") or normalize_url(url)
+            title_val = job.get("title", "")
+            company_val = job.get("company", "")
             loc_val = job.get("location", "Remote")
+            norm_company = normalize_company_name(company_val)
+            fingerprint = job.get("fingerprint_sha256") or compute_job_fingerprint(company_val, title_val, loc_val)
             country_val = job.get("country") or config.detect_country(loc_val)
             state_val = job.get("state", "")
+            source_name = job.get("source", "Web")
 
-            # Update document fields
-            set_fields = {
-                "title": job.get("title"),
-                "company": job.get("company"),
-                "location": loc_val,
-                "country": country_val,
-                "state": state_val,
-                "match_score": job.get("match_score", 0),
-                "match_summary": job.get("match_summary", ""),
-                "matched_skills": job.get("matched_skills", []),
-                "contact_email": job.get("contact_email", "careers@company.com"),
-                "contact_type": job.get("contact_type", "Careers Desk"),
-                "cold_outreach_subject": job.get("cold_outreach_subject", ""),
-                "cold_outreach_body": job.get("cold_outreach_body", ""),
-                "source": job.get("source", "Web"),
-                "date_posted": job.get("date_posted", datetime.date.today().isoformat()),
-                "description": job.get("description", "")[:getattr(config, "MAX_JD_CHAR_LIMIT", 5000)],
-                "is_verified": bool(job.get("is_verified", True)),
-                "verification_tier": job.get("verification_tier", "Verified Source"),
-                "verification_badge": job.get("verification_badge", "Verified Single Role"),
-                "linkedin_contacts": job.get("linkedin_contacts", []),
-                "linkedin_search_url": job.get("linkedin_search_url", ""),
-                "linkedin_connection_note": job.get("linkedin_connection_note", ""),
-                "crawled_date": crawled_date_str,
-                "last_scraped_at": now
-            }
-
-            # On insert only
-            set_on_insert = {
-                "created_at": now,
-                "first_crawled_date": crawled_date_str,
-                "status": "new",
-                "notes": "",
-                "applied_at": None,
-                "contacted_at": None
-            }
-
-            op = UpdateOne(
-                {"url": url},
-                {"$set": set_fields, "$setOnInsert": set_on_insert},
-                upsert=True
+            page_cls = classify_application_page(url, source_name)
+            freshness = compute_freshness_fields(
+                date_posted_str=job.get("date_posted"),
+                first_seen_at=now,
+                now=now,
             )
-            operations.append(op)
+            match_score = int(job.get("match_score", 0))
+            ranking_score = round(
+                (match_score * 0.72)
+                + (freshness["freshness_score"] * 0.23)
+                + (5.0 if page_cls["is_direct_employer"] else 0.0),
+                2,
+            )
 
-        if operations:
-            result = self.jobs_col.bulk_write(operations, ordered=False)
-            inserted_count = result.upserted_count
-            updated_count = result.modified_count
+            # 3-level lookup in MongoDB
+            existing = self.jobs_col.find_one({
+                "$or": [
+                    {"url": url},
+                    {"canonical_url": canonical_url},
+                    {"fingerprint_sha256": fingerprint},
+                ]
+            })
+            dup_confidence = float(job.get("duplicate_confidence", 1.0))
 
-        logger.info(f"MongoDB Upsert: {inserted_count} new jobs inserted, {updated_count} updated.")
-        return {"inserted": inserted_count, "updated": updated_count, "total_processed": len(jobs)}
+            if existing is None and norm_company:
+                candidates = list(
+                    self.jobs_col.find(
+                        {"normalized_company": norm_company},
+                        {"_id": 1, "url": 1, "canonical_url": 1, "fingerprint_sha256": 1,
+                         "company": 1, "title": 1, "location": 1, "description": 1,
+                         "source_urls": 1, "first_seen_at": 1, "discovered_first_by": 1,
+                         "is_direct_employer": 1, "primary_job_id": 1}
+                    ).limit(25)
+                )
+                for cand in candidates:
+                    is_dup, conf, _ = are_jobs_near_duplicate(job, cand)
+                    if is_dup:
+                        existing = cand
+                        dup_confidence = max(dup_confidence, conf)
+                        break
+
+            incoming_sources = job.get("source_urls") or [
+                {"url": url, "source": source_name, "discovered_at": now.isoformat()}
+            ]
+
+            if existing is not None:
+                existing_sources = existing.get("source_urls") or []
+                seen_src_urls = {normalize_url(s.get("url", "")) for s in existing_sources if isinstance(s, dict)}
+                merged_sources = list(existing_sources)
+                for s in incoming_sources:
+                    s_norm = normalize_url(s.get("url", ""))
+                    if s_norm and s_norm not in seen_src_urls:
+                        seen_src_urls.add(s_norm)
+                        merged_sources.append(s)
+
+                first_seen = existing.get("first_seen_at") or existing.get("created_at") or now
+                freshness = compute_freshness_fields(
+                    date_posted_str=job.get("date_posted"),
+                    first_seen_at=first_seen,
+                    now=now,
+                )
+                primary_id = existing.get("primary_job_id") or str(existing["_id"])
+
+                update_fields = {
+                    "canonical_url": existing.get("canonical_url") or canonical_url,
+                    "fingerprint_sha256": existing.get("fingerprint_sha256") or fingerprint,
+                    "normalized_company": norm_company,
+                    "primary_job_id": primary_id,
+                    "source_urls": merged_sources,
+                    "duplicate_confidence": dup_confidence,
+                    "last_seen_at": now,
+                    "last_verified_at": freshness["last_verified_at"],
+                    "expires_at": freshness["expires_at"],
+                    "job_status": freshness["job_status"],
+                    "freshness_score": freshness["freshness_score"],
+                    "ranking_score": ranking_score,
+                    "match_score": match_score,
+                    "match_summary": job.get("match_summary", ""),
+                    "matched_skills": job.get("matched_skills", []),
+                    "crawled_date": crawled_date_str,
+                    "last_scraped_at": now,
+                }
+                # Prefer direct employer URL if the existing one was an aggregator
+                if page_cls["is_direct_employer"] and not existing.get("is_direct_employer", False):
+                    update_fields["url"] = url
+                    update_fields["canonical_url"] = canonical_url
+                    update_fields["is_direct_employer"] = True
+                    update_fields["application_page_type"] = page_cls["application_page_type"]
+
+                self.jobs_col.update_one({"_id": existing["_id"]}, {"$set": update_fields})
+                updated_count += 1
+                if existing.get("url") != url:
+                    deduped_count += 1
+            else:
+                doc = {
+                    "url": url,
+                    "canonical_url": canonical_url,
+                    "fingerprint_sha256": fingerprint,
+                    "normalized_company": norm_company,
+                    "title": title_val,
+                    "company": company_val,
+                    "location": loc_val,
+                    "country": country_val,
+                    "state": state_val,
+                    "match_score": match_score,
+                    "freshness_score": freshness["freshness_score"],
+                    "ranking_score": ranking_score,
+                    "match_summary": job.get("match_summary", ""),
+                    "matched_skills": job.get("matched_skills", []),
+                    "contact_email": job.get("contact_email", "careers@company.com"),
+                    "contact_type": job.get("contact_type", "Careers Desk"),
+                    "cold_outreach_subject": job.get("cold_outreach_subject", ""),
+                    "cold_outreach_body": job.get("cold_outreach_body", ""),
+                    "source": source_name,
+                    "discovered_first_by": source_name,
+                    "source_urls": incoming_sources,
+                    "duplicate_confidence": dup_confidence,
+                    "is_direct_employer": page_cls["is_direct_employer"],
+                    "application_page_type": page_cls["application_page_type"],
+                    "date_posted": job.get("date_posted", datetime.date.today().isoformat()),
+                    "published_at": freshness["published_at"],
+                    "first_seen_at": freshness["first_seen_at"],
+                    "last_seen_at": freshness["last_seen_at"],
+                    "last_verified_at": freshness["last_verified_at"],
+                    "expires_at": freshness["expires_at"],
+                    "job_status": freshness["job_status"],
+                    "description": job.get("description", "")[:getattr(config, "MAX_JD_CHAR_LIMIT", 5000)],
+                    "is_verified": bool(job.get("is_verified", True)),
+                    "verification_tier": job.get("verification_tier", "Verified Source"),
+                    "verification_badge": job.get("verification_badge", "Verified Single Role"),
+                    "linkedin_contacts": job.get("linkedin_contacts", []),
+                    "linkedin_search_url": job.get("linkedin_search_url", ""),
+                    "linkedin_connection_note": job.get("linkedin_connection_note", ""),
+                    "crawled_date": crawled_date_str,
+                    "last_scraped_at": now,
+                    "created_at": now,
+                    "first_crawled_date": crawled_date_str,
+                    "status": "new",
+                    "notes": "",
+                    "applied_at": None,
+                    "contacted_at": None,
+                }
+                res = self.jobs_col.insert_one(doc)
+                self.jobs_col.update_one(
+                    {"_id": res.inserted_id},
+                    {"$set": {"primary_job_id": str(res.inserted_id)}}
+                )
+                inserted_count += 1
+
+        logger.info(
+            f"MongoDB Upsert: {inserted_count} new jobs inserted, {updated_count} updated "
+            f"({deduped_count} cross-platform duplicates merged)."
+        )
+        return {
+            "inserted": inserted_count,
+            "updated": updated_count,
+            "deduped": deduped_count,
+            "total_processed": len(jobs),
+        }
 
     def get_jobs(
         self,
@@ -424,11 +558,19 @@ class Database:
             ]}
             self._append_and_clause(query, search_clause)
 
-        # Sorting
-        sort_field = "match_score" if sort_by == "match_score" else ("last_scraped_at" if sort_by == "date" else "company")
-        
+        # Exclude EXPIRED/CLOSED lifecycle jobs from active feed by default
+        self._append_and_clause(query, {"job_status": {"$nin": ["EXPIRED", "CLOSED"]}})
+
+        # Sorting: match_score uses freshness-calibrated ranking_score when available
+        if sort_by == "match_score":
+            sort_spec = [("ranking_score", sort_order), ("match_score", sort_order), ("last_scraped_at", -1)]
+        elif sort_by == "date":
+            sort_spec = [("last_scraped_at", sort_order)]
+        else:
+            sort_spec = [("company", sort_order)]
+
         total_count = self.jobs_col.count_documents(query)
-        cursor = self.jobs_col.find(query).sort(sort_field, sort_order).skip(skip).limit(limit)
+        cursor = self.jobs_col.find(query).sort(sort_spec).skip(skip).limit(limit)
 
         jobs = [self._serialize_job_doc(doc) for doc in cursor]
 
@@ -553,6 +695,91 @@ class Database:
         except Exception as e:
             logger.error(f"Failed to compute stats: {e}")
             return {}
+
+    def get_jobs_to_verify(self, limit: int = 25) -> List[Dict[str, Any]]:
+        """Returns active jobs whose application URLs have not been verified recently."""
+        if self.jobs_col is None:
+            return []
+        cutoff = datetime.datetime.now() - datetime.timedelta(hours=12)
+        cursor = self.jobs_col.find({
+            "job_status": {"$nin": ["EXPIRED", "CLOSED"]},
+            "$or": [
+                {"last_verified_at": {"$exists": False}},
+                {"last_verified_at": {"$lt": cutoff}},
+            ],
+        }).sort("last_verified_at", 1).limit(limit)
+        return [self._serialize_job_doc(doc) for doc in cursor]
+
+    def update_job_lifecycle(self, job_id: str, job_status: str, last_verified_at: Optional[datetime.datetime] = None) -> bool:
+        if self.jobs_col is None:
+            return False
+        try:
+            now = last_verified_at or datetime.datetime.now()
+            res = self.jobs_col.update_one(
+                {"_id": ObjectId(job_id)},
+                {"$set": {"job_status": job_status, "last_verified_at": now}}
+            )
+            return res.modified_count > 0 or res.matched_count > 0
+        except Exception:
+            return False
+
+    def get_discovery_analytics(self) -> Dict[str, Any]:
+        """Returns which platforms discover jobs first and duplicate merge counts."""
+        if self.jobs_col is None:
+            return {"platforms": [], "multi_source_jobs": 0}
+        try:
+            pipeline = [
+                {"$group": {"_id": {"$ifNull": ["$discovered_first_by", "$source"]}, "count": {"$sum": 1}}},
+                {"$sort": {"count": -1}},
+            ]
+            platforms = [
+                {"platform": doc["_id"] or "Unknown", "first_discovered_count": doc["count"]}
+                for doc in self.jobs_col.aggregate(pipeline)
+            ]
+            multi_source = self.jobs_col.count_documents({"source_urls.1": {"$exists": True}})
+            return {"platforms": platforms, "multi_source_jobs": multi_source}
+        except Exception as e:
+            logger.error(f"Discovery analytics error: {e}")
+            return {"platforms": [], "multi_source_jobs": 0}
+
+    def save_telegram_message(self, chat_id: str, message_id: int, ttl_hours: int = 24, job_id: Optional[str] = None) -> None:
+        if self.telegram_col is None:
+            return
+        try:
+            now = datetime.datetime.now()
+            self.telegram_col.insert_one({
+                "chat_id": str(chat_id),
+                "message_id": int(message_id),
+                "job_id": job_id,
+                "sent_at": now,
+                "delete_at": now + datetime.timedelta(hours=ttl_hours),
+                "deleted": False,
+            })
+        except Exception as e:
+            logger.debug(f"Failed to save Telegram message TTL record: {e}")
+
+    def get_expired_telegram_messages(self, now: Optional[datetime.datetime] = None) -> List[Dict[str, Any]]:
+        if self.telegram_col is None:
+            return []
+        try:
+            now = now or datetime.datetime.now()
+            docs = list(self.telegram_col.find({"deleted": False, "delete_at": {"$lte": now}}).limit(100))
+            for d in docs:
+                d["_id"] = str(d["_id"])
+            return docs
+        except Exception:
+            return []
+
+    def mark_telegram_message_deleted(self, chat_id: str, message_id: int) -> None:
+        if self.telegram_col is None:
+            return
+        try:
+            self.telegram_col.update_one(
+                {"chat_id": str(chat_id), "message_id": int(message_id)},
+                {"$set": {"deleted": True, "deleted_at": datetime.datetime.now()}}
+            )
+        except Exception:
+            pass
 
 # Global singleton
 db_instance = Database()

@@ -120,6 +120,36 @@ export interface JobsFilterState {
   sortBy: 'match_score' | 'date' | 'company';
 }
 
+export interface HealthResponse {
+  status: string;
+  mongodb_connected: boolean;
+  firecrawl_configured: boolean;
+  gmail_api_configured: boolean;
+  smtp_configured: boolean;
+  email_transport: 'gmail_api' | 'smtp' | 'none';
+  candidate: string;
+  active_resume: string;
+  max_job_age_days: number;
+}
+
+export interface ResumeItem {
+  filename: string;
+  size_kb: number;
+  updated_at: string;
+  is_active: boolean;
+}
+
+export interface ResumesResponse {
+  active_resume: string;
+  core_skills: string[];
+  resumes: ResumeItem[];
+}
+
+export interface CareerSite {
+  company: string;
+  url: string;
+}
+
 export const LOCATION_HUBS: Record<string, { val: string; label: string }[]> = {
   India: [
     { val: 'All India', label: 'All India' },

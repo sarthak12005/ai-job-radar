@@ -6,6 +6,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Download,
+  FileText,
   Menu,
   Play,
   RotateCcw,
@@ -17,9 +18,11 @@ import { api } from './api';
 import {
   STATUS_LABELS,
   type CrawlStatusResponse,
+  type HealthResponse,
   type Job,
   type JobsFilterState,
   type JobStatus,
+  type ResumeItem,
   type StatsResponse,
 } from './types';
 import { Sidebar } from './components/Sidebar';
@@ -30,6 +33,7 @@ import { OutreachModal } from './components/OutreachModal';
 import { InterviewPrepModal } from './components/InterviewPrepModal';
 import { CrawlModal } from './components/CrawlModal';
 import { LogsModal } from './components/LogsModal';
+import { ResumeModal } from './components/ResumeModal';
 
 const DEFAULT_FILTERS: JobsFilterState = {
   page: 1,
@@ -53,6 +57,9 @@ export function App() {
   const [filters, setFilters] = useState<JobsFilterState>(DEFAULT_FILTERS);
   const [searchDraft, setSearchDraft] = useState('');
   const [stats, setStats] = useState<StatsResponse | null>(null);
+  const [health, setHealth] = useState<HealthResponse | null>(null);
+  const [resumes, setResumes] = useState<ResumeItem[]>([]);
+  const [activeResume, setActiveResume] = useState('');
   const [crawlStatus, setCrawlStatus] = useState<CrawlStatusResponse | null>(null);
   const [jobs, setJobs] = useState<Job[]>([]);
   const [totalJobs, setTotalJobs] = useState(0);
@@ -66,6 +73,7 @@ export function App() {
   const [prepJob, setPrepJob] = useState<Job | null>(null);
   const [crawlModalOpen, setCrawlModalOpen] = useState(false);
   const [logsModalOpen, setLogsModalOpen] = useState(false);
+  const [resumeModalOpen, setResumeModalOpen] = useState(false);
   const [toast, setToast] = useState<ToastState | null>(null);
 
   const searchRef = useRef<HTMLInputElement>(null);
@@ -79,9 +87,17 @@ export function App() {
 
   const fetchStatsAndStatus = useCallback(async () => {
     try {
-      const [s, c] = await Promise.all([api.getStats(), api.getCrawlStatus()]);
+      const [s, c, h, r] = await Promise.all([
+        api.getStats(),
+        api.getCrawlStatus(),
+        api.getHealth(),
+        api.getResumes(),
+      ]);
       setStats(s);
       setCrawlStatus(c);
+      setHealth(h);
+      setResumes(r.resumes || []);
+      setActiveResume(r.active_resume || h.active_resume || '');
     } catch {
       // handled by main feed error state if server unreachable
     }
@@ -146,6 +162,7 @@ export function App() {
         setPrepJob(null);
         setCrawlModalOpen(false);
         setLogsModalOpen(false);
+        setResumeModalOpen(false);
         setMobileMenuOpen(false);
       }
     };
@@ -282,6 +299,16 @@ export function App() {
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setResumeModalOpen(true)}
+              className="h-9 px-3 rounded-[8px] bg-[#11141c] hover:bg-[#1a1e28] border border-[rgba(238,240,245,0.08)] text-[12px] text-[#eef0f5] inline-flex items-center gap-1.5 transition-colors"
+              title={activeResume ? `Active resume: ${activeResume}` : 'Manage resumes'}
+            >
+              <FileText className="w-3.5 h-3.5 text-[#4cc38a]" strokeWidth={1.5} />
+              <span className="hidden md:inline">Resume</span>
+            </button>
+
             <a
               href="/api/export-excel"
               download
@@ -542,6 +569,10 @@ export function App() {
 
       <OutreachModal
         job={outreachJob}
+        health={health}
+        resumes={resumes}
+        activeResume={activeResume}
+        onOpenResumeManager={() => setResumeModalOpen(true)}
         onClose={() => setOutreachJob(null)}
         onSent={(jobId, msg) => {
           showToast(msg);
@@ -571,6 +602,17 @@ export function App() {
       />
 
       <LogsModal open={logsModalOpen} onClose={() => setLogsModalOpen(false)} />
+
+      <ResumeModal
+        open={resumeModalOpen}
+        onClose={() => setResumeModalOpen(false)}
+        onChanged={(nextActive, msg) => {
+          setActiveResume(nextActive);
+          fetchStatsAndStatus();
+          showToast(msg);
+        }}
+        onError={(msg) => showToast(msg, false)}
+      />
 
       {/* Toast */}
       {toast ? (

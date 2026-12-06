@@ -8,7 +8,7 @@ import config
 
 class ResumeParser:
     def __init__(self, resume_path=None):
-        self.resume_path = Path(resume_path or config.RESUME_PATH)
+        self.resume_path = Path(resume_path or config.get_active_resume_path())
         self.profile = {
             "name": config.CANDIDATE_NAME,
             "email": config.CANDIDATE_EMAIL,

@@ -3,6 +3,9 @@ import sys
 import time
 import hmac
 import datetime
+import base64
+import json
+import re
 from pathlib import Path
 from typing import Optional, List, Dict, Any
 
@@ -22,6 +25,7 @@ from excel_reporter import ExcelReporter
 from job_crawler import JobCrawler
 from pitch_generator import PitchGenerator
 from notifier import Notifier
+from resume_parser import ResumeParser
 
 logger = get_logger("Server")
 
@@ -109,6 +113,22 @@ class ColdEmailRequest(BaseModel):
     recipient_email: str  # SEC-02: validated at endpoint level
     subject: str
     body: str
+    resume_filename: Optional[str] = None
+
+
+class ResumeSelectRequest(BaseModel):
+    filename: str
+
+
+class ResumeUploadRequest(BaseModel):
+    filename: str
+    content_base64: str
+    set_active: bool = True
+
+
+class CareerSiteRequest(BaseModel):
+    company: str
+    url: str
 
 # SEC-01/SEC-02/SEC-08 Fix: Admin key verification for destructive/sensitive endpoints
 def verify_admin_key(x_admin_key: str = Header(None, alias="X-Admin-Key")):
@@ -125,6 +145,7 @@ class CrawlTriggerRequest(BaseModel):
     country: Optional[str] = "India"
     state: Optional[str] = None
     min_score: Optional[int] = 50
+    days_back: Optional[int] = 2
     send_mail: Optional[bool] = False
 
 import threading
@@ -144,13 +165,13 @@ scheduler_state = {
     "active": True
 }
 
-def _background_crawl(send_mail: bool = False, country: str = "India", state: Optional[str] = None, min_score: int = 50):
+def _background_crawl(send_mail: bool = False, country: str = "India", state: Optional[str] = None, min_score: int = 50, days_back: int = 2):
     crawl_state["is_running"] = True
     crawl_state["active_country"] = country
     crawl_state["active_state"] = state or "All"
-    logger.info(f"Background crawl task started (country={country}, state={state}, send_mail={send_mail}).")
+    logger.info(f"Background crawl task started (country={country}, state={state}, days_back={days_back}, send_mail={send_mail}).")
     try:
-        excel_path, matched_jobs = run_pipeline(min_score=min_score, send_mail=send_mail, target_country=country, target_state=state)
+        excel_path, matched_jobs = run_pipeline(min_score=min_score, send_mail=send_mail, target_country=country, target_state=state, days_back=days_back)
         crawl_state["last_run"] = datetime.datetime.now().isoformat()
         crawl_state["last_result"] = {
             "success": True,
@@ -212,18 +233,24 @@ def on_app_startup():
 
 @app.get("/api/health", tags=["Logs & Monitoring"], summary="System Health Check")
 def get_health():
-    """Returns connectivity status for MongoDB, Firecrawl, SMTP, and scheduler configuration."""
+    """Returns connectivity status for MongoDB, Firecrawl, Gmail API, SMTP, and active resume."""
     now = datetime.datetime.now()
     target_today = now.replace(hour=8, minute=30, second=0, microsecond=0)
     next_crawl = target_today if now < target_today else (target_today + datetime.timedelta(days=1))
+    mailer = Mailer()
+    active_res = config.get_active_resume_path()
 
     return {
         "status": "healthy",
         "mongodb_connected": db_instance.is_connected(),
         "firecrawl_configured": bool(config.FIRECRAWL_API_KEY),
-        "smtp_configured": bool(config.SENDER_PASSWORD),
+        "gmail_api_configured": mailer.is_gmail_api_configured(),
+        "smtp_configured": mailer.is_smtp_configured(),
+        "email_transport": mailer.get_active_transport(),
         "candidate": config.CANDIDATE_NAME,
-        "resume_path": config.RESUME_PATH,
+        "resume_path": str(active_res),
+        "active_resume": active_res.name,
+        "max_job_age_days": config.MAX_JOB_AGE_DAYS,
         "scheduled_crawl_time": "08:30 AM IST",
         "next_scheduled_crawl": next_crawl.strftime("%Y-%m-%d 08:30:00 IST"),
         "last_scheduled_crawl": scheduler_state["last_crawl_date"],
@@ -301,26 +328,48 @@ def send_cold_email(job_id: str, req: ColdEmailRequest):
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
 
+    selected_resume: Optional[Path] = None
+    if req.resume_filename:
+        for candidate in (config.RESUMES_DIR / Path(req.resume_filename).name, config.BASE_DIR / Path(req.resume_filename).name):
+            if candidate.exists() and candidate.is_file():
+                selected_resume = candidate
+                break
+
     mailer = Mailer()
     res = mailer.send_cold_outreach(
         to_email=req.recipient_email,
         subject=req.subject,
         body=req.body,
-        candidate_name=config.CANDIDATE_NAME
+        candidate_name=config.CANDIDATE_NAME,
+        resume_path=selected_resume,
     )
 
     if res.get("success"):
-        db_instance.update_job_status(job_id, "contacted", f"Cold email dispatched to {req.recipient_email}")
+        transport = res.get("transport", "unknown")
+        resume_used = res.get("resume_used") or config.get_active_resume_path().name
+        db_instance.update_job_status(
+            job_id,
+            "contacted",
+            f"Cold email dispatched via {transport} to {req.recipient_email} (resume: {resume_used})",
+        )
         db_instance.log_outreach({
             "job_id": job_id,
             "company": job.get("company"),
             "role": job.get("title"),
             "recipient_email": req.recipient_email,
             "subject": req.subject,
-            "status": "delivered"
+            "transport": transport,
+            "resume_used": resume_used,
+            "message_id": res.get("message_id"),
+            "status": "delivered",
         })
-        logger.info(f"Cold outreach dispatched to {req.recipient_email} for job {job_id}")
-        return {"success": True, "message": f"Cold outreach email sent to {req.recipient_email}!"}
+        logger.info(f"Cold outreach dispatched via {transport} to {req.recipient_email} for job {job_id} (resume={resume_used})")
+        return {
+            "success": True,
+            "transport": transport,
+            "resume_used": resume_used,
+            "message": res.get("message") or f"Cold outreach email sent to {req.recipient_email}!",
+        }
     else:
         logger.error(f"Failed to dispatch cold email: {res.get('error')}")
         raise HTTPException(status_code=500, detail=res.get("error", "Failed to dispatch email"))
@@ -386,14 +435,16 @@ def trigger_crawl(background_tasks: BackgroundTasks, req: Optional[CrawlTriggerR
     country = req.country if (req and req.country) else "India"
     state = req.state if req else None
     min_score = req.min_score if (req and req.min_score is not None) else 50
+    days_back = req.days_back if (req and req.days_back is not None) else 2
     send_mail = req.send_mail if (req and req.send_mail is not None) else False
 
-    background_tasks.add_task(_background_crawl, send_mail=send_mail, country=country, state=state, min_score=min_score)
+    background_tasks.add_task(_background_crawl, send_mail=send_mail, country=country, state=state, min_score=min_score, days_back=days_back)
     return {
         "status": "started",
         "country": country,
         "state": state or "All Hubs",
-        "message": f"Job crawler triggered in background for {country} ({state or 'All Hubs'}). Database will update automatically."
+        "days_back": days_back,
+        "message": f"Job crawler started for {country} ({state or 'All Hubs'}, last {days_back}d)."
     }
 
 @app.get("/api/crawl-status", tags=["Crawl Engine"], summary="Check Crawl Job Status")
@@ -467,6 +518,117 @@ def export_excel():
             media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
         )
     raise HTTPException(status_code=500, detail="Failed to generate Excel file")
+
+
+def _list_resume_files() -> List[Dict[str, Any]]:
+    active_path = config.get_active_resume_path().resolve()
+    seen: Dict[str, Path] = {}
+    for folder in (config.RESUMES_DIR, config.BASE_DIR):
+        if not folder.exists():
+            continue
+        for pdf in sorted(folder.glob("*.pdf")):
+            if pdf.is_file() and pdf.name not in seen:
+                seen[pdf.name] = pdf
+    items = []
+    for name, p in seen.items():
+        stat = p.stat()
+        items.append({
+            "filename": name,
+            "size_kb": round(stat.st_size / 1024, 1),
+            "updated_at": datetime.datetime.fromtimestamp(stat.st_mtime).isoformat(),
+            "is_active": p.resolve() == active_path,
+        })
+    return items
+
+
+@app.get("/api/resumes", tags=["Database & System"], summary="List Available PDF Resumes")
+def list_resumes():
+    active = config.get_active_resume_path()
+    parser = ResumeParser(resume_path=active)
+    profile = parser.get_profile()
+    return {
+        "active_resume": active.name,
+        "core_skills": profile.get("core_skills", []),
+        "resumes": _list_resume_files(),
+    }
+
+
+@app.put("/api/resumes/active", tags=["Database & System"], summary="Switch Active Resume PDF")
+def set_active_resume(req: ResumeSelectRequest):
+    safe_name = Path(req.filename).name
+    for folder in (config.RESUMES_DIR, config.BASE_DIR):
+        candidate = folder / safe_name
+        if candidate.exists() and candidate.is_file() and candidate.suffix.lower() == ".pdf":
+            config.set_active_resume_path(candidate)
+            logger.info(f"Active resume switched to: {safe_name}")
+            return {"success": True, "active_resume": safe_name}
+    raise HTTPException(status_code=404, detail=f"Resume '{safe_name}' not found")
+
+
+@app.post("/api/resumes/upload", tags=["Database & System"], summary="Upload New Resume PDF")
+def upload_resume(req: ResumeUploadRequest):
+    safe_name = re.sub(r"[^a-zA-Z0-9._-]", "_", Path(req.filename).name)
+    if not safe_name.lower().endswith(".pdf"):
+        safe_name = f"{safe_name}.pdf"
+
+    b64_data = req.content_base64.split(",", 1)[-1].strip()
+    try:
+        raw_bytes = base64.b64decode(b64_data, validate=True)
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid base64 PDF payload")
+
+    if len(raw_bytes) > 5 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="Resume PDF exceeds 5 MB limit")
+    if not raw_bytes.startswith(b"%PDF-"):
+        raise HTTPException(status_code=400, detail="Uploaded file is not a valid PDF")
+
+    dest = config.RESUMES_DIR / safe_name
+    dest.write_bytes(raw_bytes)
+    if req.set_active:
+        config.set_active_resume_path(dest)
+
+    logger.info(f"Uploaded new resume '{safe_name}' ({len(raw_bytes)} bytes, active={req.set_active})")
+    return {
+        "success": True,
+        "filename": safe_name,
+        "active_resume": config.get_active_resume_path().name,
+    }
+
+
+def _read_career_sites() -> List[Dict[str, str]]:
+    if not config.CAREER_SITES_FILE.exists():
+        return []
+    try:
+        data = json.loads(config.CAREER_SITES_FILE.read_text(encoding="utf-8"))
+        return data if isinstance(data, list) else []
+    except Exception:
+        return []
+
+
+@app.get("/api/career-sites", tags=["Crawl Engine"], summary="List Custom Company Career URLs")
+def list_career_sites():
+    return {"sites": _read_career_sites()}
+
+
+@app.post("/api/career-sites", tags=["Crawl Engine"], summary="Add Company Career Page URL")
+def add_career_site(req: CareerSiteRequest):
+    url = req.url.strip()
+    if not url.startswith(("http://", "https://")):
+        raise HTTPException(status_code=400, detail="Career URL must start with http:// or https://")
+    sites = _read_career_sites()
+    if any(s.get("url", "").rstrip("/") == url.rstrip("/") for s in sites):
+        return {"success": True, "sites": sites}
+    sites.append({"company": req.company.strip() or "Company", "url": url})
+    config.CAREER_SITES_FILE.write_text(json.dumps(sites, indent=2), encoding="utf-8")
+    logger.info(f"Added company career site: {req.company} -> {url}")
+    return {"success": True, "sites": sites}
+
+
+@app.delete("/api/career-sites", tags=["Crawl Engine"], summary="Remove Company Career Page URL")
+def delete_career_site(url: str = Query(...)):
+    sites = [s for s in _read_career_sites() if s.get("url", "").rstrip("/") != url.rstrip("/")]
+    config.CAREER_SITES_FILE.write_text(json.dumps(sites, indent=2), encoding="utf-8")
+    return {"success": True, "sites": sites}
 
 
 # ==========================================

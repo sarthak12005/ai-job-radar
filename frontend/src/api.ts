@@ -1,11 +1,14 @@
 import type {
+  CareerSite,
   CrawlStatusResponse,
+  HealthResponse,
   InterviewPrep,
   Job,
   JobsFilterState,
   JobsResponse,
   JobStatus,
   OutreachKit,
+  ResumesResponse,
   StatsResponse,
 } from './types';
 
@@ -31,6 +34,10 @@ async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
+  getHealth(): Promise<HealthResponse> {
+    return fetchJson<HealthResponse>('/api/health');
+  },
+
   getStats(): Promise<StatsResponse> {
     return fetchJson<StatsResponse>('/api/stats');
   },
@@ -98,9 +105,9 @@ export const api = {
 
   sendColdEmail(
     jobId: string,
-    body: { recipient_email: string; subject: string; body: string },
+    body: { recipient_email: string; subject: string; body: string; resume_filename?: string },
     adminKey?: string
-  ): Promise<{ success: boolean; message: string }> {
+  ): Promise<{ success: boolean; transport?: string; resume_used?: string; message: string }> {
     return fetchJson(`/api/jobs/${encodeURIComponent(jobId)}/send-cold-email`, {
       method: 'POST',
       headers: {
@@ -115,12 +122,55 @@ export const api = {
     country: string;
     state: string;
     min_score: number;
+    days_back: number;
     send_mail: boolean;
   }): Promise<{ status: string; message: string }> {
     return fetchJson('/api/crawl', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
+    });
+  },
+
+  getResumes(): Promise<ResumesResponse> {
+    return fetchJson<ResumesResponse>('/api/resumes');
+  },
+
+  setActiveResume(filename: string): Promise<{ success: boolean; active_resume: string }> {
+    return fetchJson('/api/resumes/active', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ filename }),
+    });
+  },
+
+  uploadResume(
+    filename: string,
+    content_base64: string,
+    set_active = true
+  ): Promise<{ success: boolean; filename: string; active_resume: string }> {
+    return fetchJson('/api/resumes/upload', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ filename, content_base64, set_active }),
+    });
+  },
+
+  getCareerSites(): Promise<{ sites: CareerSite[] }> {
+    return fetchJson<{ sites: CareerSite[] }>('/api/career-sites');
+  },
+
+  addCareerSite(company: string, url: string): Promise<{ success: boolean; sites: CareerSite[] }> {
+    return fetchJson('/api/career-sites', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ company, url }),
+    });
+  },
+
+  deleteCareerSite(url: string): Promise<{ success: boolean; sites: CareerSite[] }> {
+    return fetchJson(`/api/career-sites?url=${encodeURIComponent(url)}`, {
+      method: 'DELETE',
     });
   },
 

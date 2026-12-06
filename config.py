@@ -24,6 +24,12 @@ SENDER_EMAIL = os.getenv("SENDER_EMAIL", CANDIDATE_EMAIL)
 SENDER_PASSWORD = os.getenv("SENDER_PASSWORD", "")  # Gmail App Password (16 chars)
 RECIPIENT_EMAIL = os.getenv("RECIPIENT_EMAIL", CANDIDATE_EMAIL)
 
+# Gmail API OAuth2 Settings (Direct HTTPS send without SMTP port 587)
+GMAIL_CLIENT_ID = os.getenv("GMAIL_CLIENT_ID", "")
+GMAIL_CLIENT_SECRET = os.getenv("GMAIL_CLIENT_SECRET", "")
+GMAIL_REFRESH_TOKEN = os.getenv("GMAIL_REFRESH_TOKEN", "")
+GMAIL_SENDER_EMAIL = os.getenv("GMAIL_SENDER_EMAIL", SENDER_EMAIL)
+
 # Firecrawl Settings
 FIRECRAWL_API_KEY = os.getenv("FIRECRAWL_API_KEY", "")
 FIRECRAWL_API_URL = os.getenv("FIRECRAWL_API_URL", "https://api.firecrawl.dev")
@@ -31,9 +37,9 @@ FIRECRAWL_API_URL = os.getenv("FIRECRAWL_API_URL", "https://api.firecrawl.dev")
 # Match Score Threshold
 MIN_MATCH_SCORE = int(os.getenv("MIN_MATCH_SCORE", "70"))
 
-# Freshness & Text Extraction Thresholds
-MAX_JOB_AGE_DAYS = int(os.getenv("MAX_JOB_AGE_DAYS", "21"))
-MAX_ATS_JOB_AGE_DAYS = int(os.getenv("MAX_ATS_JOB_AGE_DAYS", "45"))
+# Freshness & Text Extraction Thresholds (Default 2 days = 24-48h fresh jobs)
+MAX_JOB_AGE_DAYS = int(os.getenv("MAX_JOB_AGE_DAYS", "2"))
+MAX_ATS_JOB_AGE_DAYS = int(os.getenv("MAX_ATS_JOB_AGE_DAYS", "2"))
 MAX_JD_CHAR_LIMIT = int(os.getenv("MAX_JD_CHAR_LIMIT", "5000"))
 
 # Anti-Noise & Anti-Fraud Filtering Rules
@@ -184,10 +190,43 @@ MAX_EXPERIENCE_YEARS = 3.5
 if IS_VERCEL:
     REPORTS_DIR = Path("/tmp/reports")
     LOGS_DIR = Path("/tmp/logs")
+    RESUMES_DIR = Path("/tmp/resumes")
 else:
     REPORTS_DIR = BASE_DIR / "reports"
     LOGS_DIR = BASE_DIR / "logs"
+    RESUMES_DIR = BASE_DIR / "resumes"
 
 REPORTS_DIR.mkdir(parents=True, exist_ok=True)
 LOGS_DIR.mkdir(parents=True, exist_ok=True)
+RESUMES_DIR.mkdir(parents=True, exist_ok=True)
+
+ACTIVE_RESUME_FILE = RESUMES_DIR / "active_resume.txt"
+CAREER_SITES_FILE = RESUMES_DIR / "career_sites.json"
+
+
+def get_active_resume_path() -> Path:
+    """Returns the currently selected active resume PDF path, falling back to RESUME_PATH."""
+    if ACTIVE_RESUME_FILE.exists():
+        try:
+            saved = ACTIVE_RESUME_FILE.read_text(encoding="utf-8").strip()
+            if saved:
+                p = Path(saved)
+                if not p.is_absolute():
+                    p = BASE_DIR / p
+                if p.exists() and p.is_file():
+                    return p
+        except Exception:
+            pass
+    return Path(RESUME_PATH)
+
+
+def set_active_resume_path(path: Path) -> Path:
+    """Persists the active resume PDF path."""
+    resolved = Path(path).resolve()
+    try:
+        rel = resolved.relative_to(BASE_DIR.resolve())
+        ACTIVE_RESUME_FILE.write_text(str(rel), encoding="utf-8")
+    except ValueError:
+        ACTIVE_RESUME_FILE.write_text(str(resolved), encoding="utf-8")
+    return resolved
 

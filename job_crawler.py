@@ -222,18 +222,19 @@ class JobCrawler:
         roles = target_roles or config.TARGET_ROLES
         all_jobs = []
 
-        logger.info(f"Starting concurrent job crawl: country={target_country}, state={target_state or 'All'} across verified sources...")
+        logger.info(f"Starting concurrent job crawl: country={target_country}, state={target_state or 'All'}, max_age={days_back}d across verified sources...")
         tasks = [
             ("Remotive", lambda: self._crawl_remotive(target_country=target_country)),
             ("Jobicy", lambda: self._crawl_jobicy(target_country=target_country)),
             ("RemoteOK", lambda: self._crawl_remoteok(target_country=target_country)),
-            ("ATS Career Pages", lambda: self._crawl_ats_career_pages(target_country=target_country, target_state=target_state)),
-            ("SmartRecruiters ATS", lambda: self._crawl_smartrecruiters_boards(target_country=target_country, target_state=target_state)),
-            ("LinkedIn Direct Jobs", lambda: self._crawl_linkedin_jobs(target_country=target_country, target_state=target_state)),
+            ("ATS Career Pages", lambda: self._crawl_ats_career_pages(target_country=target_country, target_state=target_state, days_back=days_back)),
+            ("SmartRecruiters ATS", lambda: self._crawl_smartrecruiters_boards(target_country=target_country, target_state=target_state, days_back=days_back)),
+            ("LinkedIn Direct Jobs", lambda: self._crawl_linkedin_jobs(target_country=target_country, target_state=target_state, days_back=days_back)),
+            ("Company Career Sites", lambda: self._crawl_custom_career_sites(target_country=target_country, target_state=target_state, days_back=days_back)),
         ]
 
         if self.firecrawl_key:
-            tasks.append(("Firecrawl Verified Radar", lambda: self._crawl_with_firecrawl(target_country=target_country, target_state=target_state)))
+            tasks.append(("Firecrawl Verified Radar", lambda: self._crawl_with_firecrawl(target_country=target_country, target_state=target_state, days_back=days_back)))
 
         with ThreadPoolExecutor(max_workers=7) as executor:
             future_to_source = {executor.submit(func): name for name, func in tasks}
@@ -412,7 +413,7 @@ class JobCrawler:
                         })
         return jobs
 
-    def _crawl_ats_career_pages(self, target_country: str = "India", target_state: str = None) -> list:
+    def _crawl_ats_career_pages(self, target_country: str = "India", target_state: str = None, days_back: int = 2) -> list:
         """
         Crawls popular company career pages using Greenhouse and Ashby ATS endpoints,
         prioritizing Pune engineering centers, India tech hubs, and remote startups.
@@ -502,8 +503,9 @@ class JobCrawler:
                             raw_desc = ""
                             date_posted = ""
 
-                        # Filter out stale jobs older than MAX_ATS_JOB_AGE_DAYS
-                        if date_posted and not is_job_fresh(date_posted, max_days=getattr(config, "MAX_ATS_JOB_AGE_DAYS", 45)):
+                        # Filter out stale jobs older than days_back
+                        max_age = days_back if days_back is not None else getattr(config, "MAX_ATS_JOB_AGE_DAYS", 2)
+                        if date_posted and not is_job_fresh(date_posted, max_days=max_age):
                             continue
 
                         loc_l = (loc or "").lower()
@@ -545,7 +547,7 @@ class JobCrawler:
                 all_ats.extend(f.result())
         return all_ats
 
-    def _crawl_smartrecruiters_boards(self, target_country: str = "India", target_state: str = None) -> list:
+    def _crawl_smartrecruiters_boards(self, target_country: str = "India", target_state: str = None, days_back: int = 2) -> list:
         """Queries verified SmartRecruiters corporate ATS APIs directly (Pune & India engineering hubs)."""
         sr_targets = [
             {"company": "PhonePe", "slug": "PHONEPELIMITED"},
@@ -579,7 +581,8 @@ class JobCrawler:
                         continue
                     post_id = item.get("id", "")
                     date_posted = parse_date_str(item.get("releasedDate"))
-                    if date_posted and not is_job_fresh(date_posted, max_days=getattr(config, "MAX_ATS_JOB_AGE_DAYS", 45)):
+                    max_age = days_back if days_back is not None else getattr(config, "MAX_ATS_JOB_AGE_DAYS", 2)
+                    if date_posted and not is_job_fresh(date_posted, max_days=max_age):
                         continue
                     # Fetch single posting detail to hydrate full JD
                     full_desc = ""
@@ -622,7 +625,7 @@ class JobCrawler:
                 results.extend(f.result())
         return results
 
-    def _crawl_linkedin_jobs(self, target_country: str = "India", target_state: str = None) -> list:
+    def _crawl_linkedin_jobs(self, target_country: str = "India", target_state: str = None, days_back: int = 2) -> list:
         """
         Queries LinkedIn's official public guest job postings API for verified individual roles,
         fetches full JD text from jobPosting/{id}, and validates location + anti-fraud signals.
@@ -633,13 +636,22 @@ class JobCrawler:
             "Node.js OR NestJS Backend Developer",
             "Full Stack Developer Node.js TypeScript"
         ]
+        # Map requested freshness window to LinkedIn's f_TPR seconds filter
+        if days_back <= 1:
+            tpr_param = "r86400"
+        elif days_back <= 2:
+            tpr_param = "r172800"
+        elif days_back <= 7:
+            tpr_param = "r604800"
+        else:
+            tpr_param = "r1209600"
         discovered = {}
 
         for kw in kw_queries:
             try:
                 api_url = (
                     f"https://www.linkedin.com/jobs-guest/jobs/api/seeMoreJobPostings/search"
-                    f"?keywords={requests.utils.quote(kw)}&location={requests.utils.quote(loc_query)}&f_TPR=r1209600&start=0"
+                    f"?keywords={requests.utils.quote(kw)}&location={requests.utils.quote(loc_query)}&f_TPR={tpr_param}&start=0"
                 )
                 resp = self.session.get(api_url, timeout=10)
                 if resp.status_code != 200:
@@ -662,7 +674,7 @@ class JobCrawler:
                         continue
                     if not is_location_compatible(loc, target_country, target_state):
                         continue
-                    if pub_date and not is_job_fresh(pub_date):
+                    if pub_date and not is_job_fresh(pub_date, max_days=days_back):
                         continue
 
                     m_id = re.search(r"-(\d+)/?$", job_url)
@@ -715,7 +727,100 @@ class JobCrawler:
                     verified_li.append(res)
         return verified_li
 
-    def _verify_and_hydrate_firecrawl_job(self, item: dict, target_country: str, target_state: str, is_pune: bool) -> dict:
+    def _scrape_with_firecrawl(self, url: str) -> str:
+        """Uses Firecrawl /v1/scrape to render JS-heavy or bot-protected career pages."""
+        if not self.firecrawl_key:
+            return ""
+        try:
+            headers = {
+                "Authorization": f"Bearer {self.firecrawl_key}",
+                "Content-Type": "application/json",
+            }
+            resp = self.session.post(
+                f"{config.FIRECRAWL_API_URL}/v1/scrape",
+                json={"url": url, "formats": ["markdown"], "onlyMainContent": True},
+                headers=headers,
+                timeout=22,
+            )
+            if resp.status_code == 200:
+                data = resp.json().get("data", {}) or {}
+                return clean_job_description(data.get("markdown") or data.get("content") or "")
+        except Exception as ex:
+            logger.debug(f"Firecrawl scrape fallback skipped for {url}: {ex}")
+        return ""
+
+    def _crawl_custom_career_sites(self, target_country: str = "India", target_state: str = None, days_back: int = 2) -> list:
+        """Discovers & verifies individual roles directly from saved company career URLs."""
+        sites_file = getattr(config, "CAREER_SITES_FILE", None)
+        if not sites_file or not sites_file.exists():
+            return []
+        try:
+            sites = json.loads(sites_file.read_text(encoding="utf-8"))
+        except Exception:
+            return []
+        if not isinstance(sites, list) or not sites:
+            return []
+
+        is_pune = (target_state and "pune" in target_state.lower()) or (not target_state and target_country == "India")
+        role_kw = ("backend", "node", "nest", "typescript", "full stack", "fullstack", "software", "developer", "engineer", "api")
+        candidates = []
+
+        for site in sites[:15]:
+            base_url = (site.get("url") if isinstance(site, dict) else str(site)).strip()
+            comp_name = (site.get("company") if isinstance(site, dict) else "") or self._extract_company_from_url(base_url)
+            if not base_url:
+                continue
+
+            discovered_links = []
+            # Prefer Firecrawl /v1/map for JS-rendered career portals
+            if self.firecrawl_key:
+                try:
+                    headers = {"Authorization": f"Bearer {self.firecrawl_key}", "Content-Type": "application/json"}
+                    m_resp = self.session.post(
+                        f"{config.FIRECRAWL_API_URL}/v1/map",
+                        json={"url": base_url, "search": "backend node typescript developer engineer", "limit": 25},
+                        headers=headers,
+                        timeout=18,
+                    )
+                    if m_resp.status_code == 200:
+                        discovered_links = m_resp.json().get("links", []) or []
+                except Exception as ex:
+                    logger.debug(f"Career map note for {base_url}: {ex}")
+
+            # Fallback: static HTML <a href> extraction
+            if not discovered_links:
+                try:
+                    r = self.session.get(base_url, timeout=10)
+                    if r.status_code == 200:
+                        soup = BeautifulSoup(r.text, "html.parser")
+                        parsed_base = urlparse(base_url)
+                        for a in soup.find_all("a", href=True):
+                            href = a["href"].strip()
+                            txt = a.get_text(" ", strip=True)
+                            if href.startswith("/"):
+                                href = f"{parsed_base.scheme}://{parsed_base.netloc}{href}"
+                            if href.startswith("http") and any(k in (href + " " + txt).lower() for k in role_kw):
+                                discovered_links.append(href)
+                except Exception:
+                    pass
+
+            for link in discovered_links[:12]:
+                if link.rstrip("/") == base_url.rstrip("/"):
+                    continue
+                if check_url_and_title_rejection(link, ""):
+                    continue
+                candidates.append({"url": link, "title": f"{comp_name} Role", "description": ""})
+
+        verified = []
+        if candidates:
+            with ThreadPoolExecutor(max_workers=6) as pool:
+                for fut in as_completed([pool.submit(self._verify_and_hydrate_firecrawl_job, c, target_country, target_state, is_pune, days_back) for c in candidates]):
+                    res = fut.result()
+                    if res:
+                        verified.append(res)
+        return verified
+
+    def _verify_and_hydrate_firecrawl_job(self, item: dict, target_country: str, target_state: str, is_pune: bool, days_back: int = None) -> dict:
         """
         Verifies a Firecrawl search candidate directly against its live ATS API or career page:
         1. Rejects non-job domains (YouTube, blogs) & aggregator search listings (Naukri, 120+ Jobs).
@@ -878,11 +983,28 @@ class JobCrawler:
                             verification_tier = "Official Career Page Verified"
                             verification_badge = "Live 200 OK • Career Portal • 0 Fraud Flags"
                 elif not is_known_single_portal:
-                    # Unknown unverified domain that returned 403/500/empty -> reject to keep feed strict
-                    return None
+                    # Fallback to Firecrawl JS-rendered scrape for 403 / SPA career portals
+                    fc_desc = self._scrape_with_firecrawl(clean_url)
+                    if len(fc_desc) >= 250:
+                        full_desc = fc_desc
+                        verification_tier = "Official Career Page (JS Rendered)"
+                        verification_badge = "Firecrawl JS Scrape • Open Role • 0 Fraud Flags"
+                    else:
+                        return None
             except Exception:
-                if not is_known_single_portal:
+                fc_desc = self._scrape_with_firecrawl(clean_url) if not is_known_single_portal else ""
+                if len(fc_desc) >= 250:
+                    full_desc = fc_desc
+                    verification_tier = "Official Career Page (JS Rendered)"
+                    verification_badge = "Firecrawl JS Scrape • Open Role • 0 Fraud Flags"
+                elif not is_known_single_portal:
                     return None
+
+        # Also upgrade short JS-shell descriptions with Firecrawl scrape if available
+        if len(full_desc) < 200 and self.firecrawl_key:
+            fc_desc = self._scrape_with_firecrawl(clean_url)
+            if len(fc_desc) > len(full_desc):
+                full_desc = fc_desc
 
         # Post-hydration validation gates
         if check_url_and_title_rejection(clean_url, title):
@@ -892,7 +1014,8 @@ class JobCrawler:
         if not is_location_compatible(loc_display, target_country, target_state):
             return None
 
-        max_age = getattr(config, "MAX_ATS_JOB_AGE_DAYS", 45) if "ATS" in verification_tier else getattr(config, "MAX_JOB_AGE_DAYS", 21)
+        default_age = getattr(config, "MAX_ATS_JOB_AGE_DAYS", 2) if "ATS" in verification_tier else getattr(config, "MAX_JOB_AGE_DAYS", 2)
+        max_age = days_back if days_back is not None else default_age
         if item_date and not is_job_fresh(item_date, max_days=max_age):
             return None
 
@@ -913,7 +1036,7 @@ class JobCrawler:
             "verification_badge": verification_badge
         }
 
-    def _crawl_with_firecrawl(self, target_country: str = "India", target_state: str = None) -> list:
+    def _crawl_with_firecrawl(self, target_country: str = "India", target_state: str = None, days_back: int = 2) -> list:
         """
         Runs strict single-job ATS X-ray queries (Greenhouse, Lever, Ashby, Workable,
         SmartRecruiters, single startup postings) and verifies every candidate live.
@@ -953,6 +1076,7 @@ class JobCrawler:
                 f'site:jobs.smartrecruiters.com/*/* ("Backend" OR "Node.js" OR "Full Stack") ({hub_kw})',
                 f'site:cutshort.io/job/ ("Node.js" OR "NestJS" OR "Backend") ({hub_kw})',
                 f'site:wellfound.com/jobs/ ("Backend" OR "Node.js") ({hub_kw})',
+                f'(inurl:/careers/ OR inurl:/jobs/ OR site:careers.*) ("Node.js" OR "NestJS" OR "Backend Developer") ({hub_kw}) {excl}',
             ]
         elif target_country and target_country.lower() in ["united states", "us"]:
             queries = [
@@ -975,10 +1099,17 @@ class JobCrawler:
 
         raw_candidates = {}
 
+        tbs_filter = "qdr:d" if (days_back is not None and days_back <= 1) else ("qdr:w" if (days_back is None or days_back <= 7) else "qdr:m")
+
         def _execute_query(q):
             items = []
             try:
-                resp = self.session.post(f"{config.FIRECRAWL_API_URL}/v1/search", json={"query": q, "limit": 15}, headers=headers, timeout=25)
+                resp = self.session.post(
+                    f"{config.FIRECRAWL_API_URL}/v1/search",
+                    json={"query": q, "limit": 15, "tbs": tbs_filter},
+                    headers=headers,
+                    timeout=25,
+                )
                 if resp.status_code == 200:
                     items = resp.json().get("data", [])
             except Exception as e:
@@ -998,7 +1129,7 @@ class JobCrawler:
         verified_jobs = []
         with ThreadPoolExecutor(max_workers=8) as verifier_pool:
             futures = [
-                verifier_pool.submit(self._verify_and_hydrate_firecrawl_job, item, target_country, target_state, is_pune)
+                verifier_pool.submit(self._verify_and_hydrate_firecrawl_job, item, target_country, target_state, is_pune, days_back)
                 for item in raw_candidates.values()
             ]
             for f in as_completed(futures):

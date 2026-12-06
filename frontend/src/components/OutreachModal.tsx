@@ -1,10 +1,14 @@
 import React, { useEffect, useState } from 'react';
-import { Copy, RefreshCw, Send, Shield, X } from 'lucide-react';
+import { Copy, FileText, RefreshCw, Send, Shield, X } from 'lucide-react';
 import { api } from '../api';
-import type { Job, OutreachKit } from '../types';
+import type { HealthResponse, Job, OutreachKit, ResumeItem } from '../types';
 
 interface OutreachModalProps {
   job: Job | null;
+  health: HealthResponse | null;
+  resumes: ResumeItem[];
+  activeResume: string;
+  onOpenResumeManager: () => void;
   onClose: () => void;
   onSent: (jobId: string, msg: string) => void;
   onError: (msg: string) => void;
@@ -15,6 +19,10 @@ type SequenceTab = 'initial' | 'day3' | 'day7' | 'linkedin';
 
 export const OutreachModal: React.FC<OutreachModalProps> = ({
   job,
+  health,
+  resumes,
+  activeResume,
+  onOpenResumeManager,
   onClose,
   onSent,
   onError,
@@ -28,6 +36,7 @@ export const OutreachModal: React.FC<OutreachModalProps> = ({
   const [recipient, setRecipient] = useState('');
   const [subject, setSubject] = useState('');
   const [body, setBody] = useState('');
+  const [selectedResume, setSelectedResume] = useState(activeResume);
   const [adminKey, setAdminKey] = useState(() => localStorage.getItem('job_radar_admin_key') || '');
 
   const loadKit = async (target: Job) => {
@@ -45,6 +54,10 @@ export const OutreachModal: React.FC<OutreachModalProps> = ({
       setLoading(false);
     }
   };
+
+  useEffect(() => {
+    setSelectedResume(activeResume);
+  }, [activeResume]);
 
   useEffect(() => {
     if (!job) return;
@@ -91,6 +104,7 @@ export const OutreachModal: React.FC<OutreachModalProps> = ({
           recipient_email: recipient.trim(),
           subject: subject.trim(),
           body: body.trim(),
+          resume_filename: selectedResume || undefined,
         },
         adminKey.trim() || undefined
       );
@@ -122,8 +136,15 @@ export const OutreachModal: React.FC<OutreachModalProps> = ({
             <h2 id="outreachTitle" className="text-[16px] font-medium text-[#eef0f5] truncate">
               Outreach: {job.company} — {job.title}
             </h2>
-            <p className="text-[12px] text-[#7a8296] mt-0.5">
-              Resume PDF is attached automatically via Gmail SMTP
+            <p className="text-[12px] text-[#7a8296] mt-0.5 font-mono-tabular">
+              Transport:{' '}
+              <span className="text-[#eef0f5]">
+                {health?.email_transport === 'gmail_api'
+                  ? 'Gmail API (OAuth2)'
+                  : health?.email_transport === 'smtp'
+                    ? 'Gmail SMTP'
+                    : 'Not configured'}
+              </span>
             </p>
           </div>
           <button
@@ -238,11 +259,41 @@ export const OutreachModal: React.FC<OutreachModalProps> = ({
             </div>
             <textarea
               id="outreachBody"
-              rows={9}
+              rows={8}
               value={body}
               onChange={(e) => setBody(e.target.value)}
               className="w-full rounded-[8px] bg-[#0b0d14] border border-[rgba(238,240,245,0.1)] p-3 text-[13px] font-mono-tabular text-[#eef0f5] leading-relaxed focus:outline-none focus:border-[#4cc38a]"
             />
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-[8px] bg-[#0b0d14] border border-[rgba(238,240,245,0.08)]">
+            <div className="flex items-center gap-2 min-w-0 flex-1">
+              <FileText className="w-4 h-4 text-[#4cc38a] shrink-0" strokeWidth={1.5} />
+              <span className="text-[12px] text-[#a3a9b8] shrink-0">Attachment:</span>
+              <select
+                aria-label="Resume attachment"
+                value={selectedResume}
+                onChange={(e) => setSelectedResume(e.target.value)}
+                className="flex-1 min-w-0 h-8 px-2 rounded-[6px] bg-[#11141c] border border-[rgba(238,240,245,0.08)] text-[12px] font-mono-tabular text-[#eef0f5] focus:outline-none focus:border-[#4cc38a]"
+              >
+                {resumes.length > 0 ? (
+                  resumes.map((r) => (
+                    <option key={r.filename} value={r.filename}>
+                      {r.filename}
+                    </option>
+                  ))
+                ) : (
+                  <option value={activeResume}>{activeResume || 'Default resume'}</option>
+                )}
+              </select>
+            </div>
+            <button
+              type="button"
+              onClick={onOpenResumeManager}
+              className="h-8 px-2.5 rounded-[6px] bg-[#1a1e28] hover:bg-[#232836] border border-[rgba(238,240,245,0.08)] text-[12px] text-[#eef0f5] transition-colors shrink-0"
+            >
+              Upload / manage
+            </button>
           </div>
         </div>
 
